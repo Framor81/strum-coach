@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeTake, type TakeInput } from '../src/core/analyze';
+import { CLICK_PITCHES, clickExcludeHz, measureNoiseProfile, rmsDb, type ClickPitch } from '../src/core/onsets';
+import { PRESETS, type Stroke } from '../src/core/patterns';
+import { renderTake } from '../src/core/synth';
+import { buildTakeSchedule, type Slot } from '../src/core/timing';
+
+const SR = 48000;
+const folk = PRESETS.find((p) => p.id === 'folk')!.strokes;
+
+/**
+ * Simulate a full take: audio recording starts at ctx time 1.0, the schedule starts at 1.3,
+ * and the "player" strums each audible slot at slot.time + latency + offset[i].
+ */
+function simulate(opts: {
+  bpm: number;
+  bars: number;
+  strokes?: Stroke[];
+  latency?: number;
+  offsetsMs?: (slot: Slot) => number | null; // null = don't play
+  ghostHits?: number[]; // slot indices where an unwanted strum sounds
+  noiseLevel?: number;
+  level?: number;
+  truncateAt?: number; // seconds of audio to keep
+  clickBleed?: number;
+  pitch?: ClickPitch;
+}): TakeInput {
+  const pitch = opts.pitch ?? 'low';
+  const latency = opts.latency ?? 0.04;
+  const sched = buildTakeSchedule({ startTime: 1.3, bpm: opts.bpm, bars: opts.bars, strokes: opts.strokes ?? folk });
+  const recStart = 1.0;
+  const strums = [];
+  for (const s of sched.slots) {
+    const play = s.stroke === 'strum' ? (opts.offsetsMs ? opts.offsetsMs(s) : 0) : opts.ghostHits?.includes(s.index) ? 0 : null;
+    if (play === null) continue;
+    strums.push({ time: s.time + latency + play / 1000 - recStart, direction: s.direction, level: (opts.level ?? 1) * (s.direction === 'up' ? 0.6 : 1) });
+  }
+  const clicks = opts.clickBleed
+    ? [...sched.countIn.map((c) => c.time), ...sched.slots.filter((s) => s.pos % 2 === 0).map((s) => s.time)].map((t, i) => ({
+        time: t + latency - recStart,
+        freq: i % 4 ? CLICK_PITCHES[pitch].beat : CLICK_PITCHES[pitch].bar,
+        level: opts.clickBleed!,
+      }))
+    : [];
+  let samples = renderTake({ sampleRate: SR, seconds: sched.endTime - recStart + 0.6, strums, clicks, noiseLevel: opts.noiseLevel ?? 0.002 });
+  if (opts.truncateAt) samples = samples.slice(0, Math.round(opts.truncateAt * SR));
+  return { samples, sampleRate: SR, sampleStart: recStart, schedule: sched, latency, calibration: null, metronomeAudible: true, clickPitch: pitch, gapFraction: 0, motion: null };
+}
+
+describe('end-to-end audio grading on synthetic takes', () => {
+  it('grades a clean on-time take as 100 with high confidence', () => {
+    const r = analyzeTake(simulate({ bpm: 90, bars: 4, offsetsMs: (s) => ((s.index * 7) % 11) * 2 - 10 }));
+    expect(r.confidence.gradable).toBe(true);
+    expect(r.grade.counts.expected).toBe(24);
+    expect(r.grade.counts.onTime).toBe(24);
+    expect(r.grade.counts.extras).toBe(0);
+    expect(r.grade.score).toBe(100);
+  });
+
+  it('detects early, late and missed strums and audible ghost strokes', () => {
+    // bar 0: "2&" late +90 ms; bar 1: "4" early −80 ms; bar 2: "3&" missed; bar 3: ghost on "3" hit.
+    const input = simulate({
+      bpm: 100,
+      bars: 4,
+      offsetsMs: (s) => (s.bar === 0 && s.pos === 3 ? 90 : s.bar === 1 && s.pos === 6 ? -80 : s.bar === 2 && s.pos === 5 ? null : 0),
+      ghostHits: [3 * 8 + 4],
+    });
+    const r = analyzeTake(input);
+    expect(r.confidence.gradable).toBe(true);
+    const outcome = (bar: number, pos: number) => r.grade.slots.find((x) => x.slot.bar === bar && x.slot.pos === pos)!;
+    expect(outcome(0, 3).outcome).toBe('late');
+    expect(outcome(0, 3).offsetMs!).toBeGreaterThan(80);
+    expect(outcome(0, 3).offsetMs!).toBeLessThan(100);
+    expect(outcome(1, 6).outcome).toBe('early');
+    expect(outcome(2, 5).outcome).toBe('missed');
+    expect(outcome(3, 4).outcome).toBe('ghost-hit');
+    expect(r.grade.counts).toMatchObject({ expected: 24, onTime: 21, early: 1, late: 1, missed: 1, ghostHits: 1, extras: 1 });
+    // Ghost strokes that stayed silent are never "missed".
+    expect(r.grade.slots.filter((x) => x.slot.stroke === 'ghost' && x.outcome !== 'ghost-hit').every((x) => x.outcome === 'ghost-ok')).toBe(true);
+    // (21 + 2×0.5 − 1×0.5) / 24 = 89.6
+    expect(r.grade.score).toBe(90);
+  });
+
+  it('keeps grading correct across tempos and repeated bars', () => {
+    for (const bpm of [60, 140, 200]) {
+      const r = analyzeTake(simulate({ bpm, bars: 6, offsetsMs: (s) => (s.pos === 5 ? 0.6 * (s.dur * 1000) * 0.5 : 0) }));
+      // "3&" is played 30% of a slot late, which is beyond tolerance at every tempo.
+      const late = r.grade.slots.filter((x) => x.outcome === 'late');
+      expect(late.map((x) => x.slot.pos)).toEqual(Array(6).fill(5));
+      expect(r.grade.counts.onTime).toBe(30);
+    }
+  });
+
+  it('compensates for latency rather than calling everything late', () => {
+    const input = simulate({ bpm: 120, bars: 2, latency: 0.12 });
+    expect(analyzeTake(input).grade.counts.onTime).toBe(12);
+    expect(analyzeTake({ ...input, latency: 0 }).grade.counts.onTime).toBe(0);
+  });
+
+  for (const pitch of Object.keys(CLICK_PITCHES) as ClickPitch[]) {
+    it(`is not fooled by ${pitch}-pitch metronome bleed`, () => {
+      const r = analyzeTake(simulate({ bpm: 100, bars: 2, pitch, clickBleed: 0.6, offsetsMs: (s) => (s.pos === 0 ? null : 0) }));
+      // Beat 1 is never played, though its click leaks loudly into the mic.
+      expect(r.grade.slots.filter((x) => x.slot.pos === 0).map((x) => x.outcome)).toEqual(['missed', 'missed']);
+      expect(r.grade.counts.extras).toBe(0);
+      expect(r.grade.counts.onTime).toBe(10);
+    });
+  }
+
+  it('refuses to grade a silent take', () => {
+    const r = analyzeTake(simulate({ bpm: 100, bars: 2, offsetsMs: () => null, noiseLevel: 0.0005 }));
+    expect(r.confidence.gradable).toBe(false);
+    expect(r.confidence.level).toBe('low');
+    expect(r.confidence.reasons.join(' ')).toMatch(/strum-like attacks|nearly silent/);
+  });
+
+  it('refuses to grade when strums barely rise above noise', () => {
+    const r = analyzeTake(simulate({ bpm: 100, bars: 2, level: 0.05, noiseLevel: 0.05 }));
+    expect(r.confidence.gradable).toBe(false);
+  });
+
+  it('grades only completed bars of an interrupted take', () => {
+    const full = simulate({ bpm: 120, bars: 4 });
+    // 2.5 bars in: recording started 0.3 s before count-in (2 s) and each bar is 2 s.
+    const r = analyzeTake({ ...full, samples: full.samples.slice(0, Math.round((0.3 + 2 + 5) * SR)) });
+    expect(r.totalBars).toBe(4);
+    expect(r.completedBars).toBe(2);
+    expect(r.grade.counts.expected).toBe(12);
+    expect(r.grade.counts.missed).toBe(0);
+  });
+
+  it('uses calibration noise when available', () => {
+    const input = simulate({ bpm: 100, bars: 2 });
+    const quiet = renderTake({ sampleRate: SR, seconds: 1.5, strums: [], noiseLevel: 0.002, seed: 3 });
+    const cal = { noiseDb: rmsDb(quiet, 0, quiet.length), noiseProfile: measureNoiseProfile(quiet, { sampleRate: SR, excludeHz: clickExcludeHz('low') }), sampleRate: SR, clickPitch: 'low' as const, clickBleed: false };
+    const r = analyzeTake({ ...input, calibration: cal });
+    expect(r.confidence.level).toBe('high');
+    expect(r.grade.score).toBe(100);
+    // A calibration made with a different click pitch isn't applied (its noise bands differ).
+    const other = analyzeTake({ ...input, clickPitch: 'high', calibration: cal });
+    expect(other.confidence.reasons.join(' ')).toMatch(/No calibration matching these settings/);
+    expect(other.grade.score).toBe(100);
+  });
+
+  it('writes grounded notes about repeated late upbeats', () => {
+    const r = analyzeTake(simulate({ bpm: 90, bars: 4, offsetsMs: (s) => (s.pos === 5 ? 110 : 0) }));
+    const text = r.notes.map((n) => n.text).join('\n');
+    expect(text).toMatch(/Repeatedly late: "3&" \(4 of 4 bars, average \+1[01][0-9] ms\)/);
+    const note = r.notes.find((n) => n.text.startsWith('Repeatedly late'))!;
+    expect(note.evidence).toEqual([5, 13, 21, 29]);
+  });
+});

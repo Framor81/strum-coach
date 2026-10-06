@@ -1,0 +1,19 @@
+{
+  "name": "strum-coach",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Browser-based guitar strumming practice: pattern metronome, mic-based timing grades, synchronized camera review.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.3.3",
+    "vitest": "^5.0.3"
+  }
+}

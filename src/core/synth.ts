@@ -1,0 +1,112 @@
+// Synthetic guitar audio for controlled tests (unit tests + the ?harness dev mode).
+// Never used to produce feedback for real practice takes.
+
+/** Deterministic PRNG so tests are reproducible. */
+export function rng(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return ((s >>> 0) / 4294967296) * 2 - 1;
+  };
+}
+
+/** Karplus–Strong plucked string. */
+export function pluck(freq: number, sampleRate: number, seconds: number, rand: () => number, decay = 0.996): Float32Array<ArrayBuffer> {
+  const n = Math.round(seconds * sampleRate);
+  const out = new Float32Array(n);
+  const period = Math.max(2, Math.round(sampleRate / freq));
+  const buf = new Float32Array(period);
+  for (let i = 0; i < period; i++) buf[i] = rand();
+  let idx = 0;
+  for (let i = 0; i < n; i++) {
+    const next = (idx + 1) % period;
+    const v = buf[idx];
+    out[i] = v;
+    buf[idx] = decay * 0.5 * (v + buf[next]);
+    idx = next;
+  }
+  return out;
+}
+
+const OPEN_E_MAJOR = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63];
+
+/**
+ * A strum: six plucked strings offset by `spreadMs` each (low→high for down, high→low for up)
+ * plus a short pick-noise burst. The attack (first string) is at sample 0.
+ */
+export function synthStrum(sampleRate: number, opts: { direction?: 'down' | 'up'; spreadMs?: number; seconds?: number; seed?: number } = {}): Float32Array<ArrayBuffer> {
+  const seconds = opts.seconds ?? 1.2;
+  const spread = (opts.spreadMs ?? 4) / 1000;
+  const rand = rng(opts.seed ?? 7);
+  const out = new Float32Array(Math.round(seconds * sampleRate));
+  const strings = opts.direction === 'up' ? [...OPEN_E_MAJOR].reverse().slice(0, 4) : OPEN_E_MAJOR;
+  strings.forEach((f, i) => {
+    const s = pluck(f, sampleRate, seconds, rand);
+    const off = Math.round(i * spread * sampleRate);
+    for (let k = 0; k + off < out.length; k++) out[k + off] += s[k] * 0.22;
+  });
+  const burst = Math.round(0.004 * sampleRate);
+  for (let k = 0; k < burst; k++) out[k] += rand() * 0.15 * (1 - k / burst);
+  // Normalise peak to 0.5
+  let peak = 0;
+  for (let k = 0; k < out.length; k++) peak = Math.max(peak, Math.abs(out[k]));
+  const g = 0.5 / (peak || 1);
+  for (let k = 0; k < out.length; k++) out[k] *= g;
+  return out;
+}
+
+/**
+ * Metronome click: a sine with a Gaussian envelope (σ = 4 ms). A Gaussian envelope keeps the
+ * click's spectrum within about ±100 Hz of its pitch, so the onset detector can ignore it.
+ * The envelope peaks CLICK_PEAK_S after the buffer starts; the metronome starts each buffer
+ * that much early so the peak lands on the beat. The same buffer is used in the app and in tests.
+ */
+export const CLICK_PEAK_S = 0.02; // 5σ: truncating the Gaussian any shorter would leak
+export function synthClick(sampleRate: number, freq: number, level: number): Float32Array<ArrayBuffer> {
+  const n = Math.round(2 * CLICK_PEAK_S * sampleRate);
+  const out = new Float32Array(n);
+  const sigma = 0.004;
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate;
+    const env = Math.exp(-0.5 * ((t - CLICK_PEAK_S) / sigma) ** 2);
+    out[i] = Math.sin(2 * Math.PI * freq * t) * env * level;
+  }
+  return out;
+}
+
+export interface RenderEvent {
+  time: number;
+  level?: number; // linear gain, default 1
+  direction?: 'down' | 'up';
+}
+
+export function renderTake(opts: {
+  sampleRate: number;
+  seconds: number;
+  strums: RenderEvent[];
+  noiseLevel?: number; // white-noise RMS (linear)
+  clicks?: { time: number; freq: number; level: number }[];
+  seed?: number;
+}): Float32Array<ArrayBuffer> {
+  const sr = opts.sampleRate;
+  const out = new Float32Array(Math.round(opts.seconds * sr));
+  const down = synthStrum(sr, { direction: 'down', seed: 11 });
+  const up = synthStrum(sr, { direction: 'up', seed: 23 });
+  const add = (src: Float32Array, at: number, g: number) => {
+    const off = Math.round(at * sr);
+    for (let k = 0; k < src.length; k++) {
+      const i = off + k;
+      if (i >= 0 && i < out.length) out[i] += src[k] * g;
+    }
+  };
+  for (const e of opts.strums) add(e.direction === 'up' ? up : down, e.time, e.level ?? 1);
+  for (const c of opts.clicks ?? []) add(synthClick(sr, c.freq, c.level), c.time - CLICK_PEAK_S, 1);
+  if (opts.noiseLevel) {
+    const rand = rng(opts.seed ?? 99);
+    const g = opts.noiseLevel * Math.sqrt(3); // uniform[-1,1] has RMS 1/√3
+    for (let i = 0; i < out.length; i++) out[i] += rand() * g;
+  }
+  return out;
+}
