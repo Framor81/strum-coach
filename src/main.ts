@@ -90,9 +90,10 @@ function renderSetup() {
       </div>
       <div class="flash-wrap" id="pv-flash">${patternStripHtml(s.strokes, { editable: true, id: 'pv-strip' })}</div>
       <div class="legend">
-        <span><span class="sw strum"></span>Strum: hit the strings</span>
-        <span><span class="sw ghost"></span>Ghost: keep moving, miss the strings</span>
-        <span>↓ on numbers, ↑ on “&amp;”. Click a position to toggle it.</span>
+        <span><span class="sw down"></span>Down strum</span>
+        <span><span class="sw up"></span>Up strum</span>
+        <span><span class="sw ghost"></span>Faded = ghost (keep moving, miss the strings)</span>
+        <span class="muted">Click a position to toggle it.</span>
       </div>
       <div id="pattern-explain"></div>
       <div class="row">
@@ -287,23 +288,24 @@ function applyFlash(el: HTMLElement | null, on: boolean, bar: boolean) {
 
 async function enterPractice() {
   const s = app.settings;
-  const d = describePattern(s.strokes);
   viewEl.innerHTML = `
-  <div class="grid cols-2">
-    <section class="card stack">
-      <div class="status-line">
-        <div class="status-big" id="p-status">Ready</div>
-        <div class="status-sub" id="p-sub">${esc(d.title)} · ${s.bpm} BPM · ${s.bars} bars</div>
-      </div>
-      <div class="progress" aria-label="Take progress"><div id="p-progress"></div></div>
-      <div class="countin hidden" id="p-countin" aria-live="assertive"></div>
-      <div class="flash-wrap" id="p-flash">${patternStripHtml(s.strokes, { id: 'p-strip' })}</div>
-      <p class="ink2" id="p-explain">${esc(d.summary)} <b>${esc(d.focus)}</b></p>
+  <section class="practice">
+    <div class="p-top">
+      <div class="status-big" id="p-status">Ready</div>
+      <div class="p-meta">${esc(describePattern(s.strokes).title)} · ${s.bpm} BPM · ${s.bars} bars</div>
+    </div>
+    <div class="progress" aria-label="Take progress"><div id="p-progress"></div></div>
+    <div class="flash-wrap stage" id="p-flash">
+      ${patternStripHtml(s.strokes, { id: 'p-strip', size: 'huge', labels: false })}
+      <div class="countin-overlay hidden" id="p-countin" aria-live="assertive"></div>
+    </div>
+    <div class="p-controls-row">
       <div class="row" id="p-controls"></div>
-      <div id="p-msg"></div>
-    </section>
-    <aside class="stack" id="p-side"></aside>
-  </div>`;
+      <div class="mic-mini" title="Microphone input level"><span>Mic</span><div class="meter" id="mic-meter"><div></div></div></div>
+    </div>
+    <div id="p-msg"></div>
+    <div class="p-lower" id="p-side"></div>
+  </section>`;
   renderPracticeControls();
   renderPracticeSide();
   if (!session.connected && !app.connecting) {
@@ -326,8 +328,8 @@ function renderPracticeControls() {
   const el = $('#p-controls');
   if (!el) return;
   if (app.connecting) {
-    el.innerHTML = `<div class="note" style="width:100%">Waiting for microphone${app.settings.camera ? ' and camera' : ''} access. If Chrome shows a permission prompt near the address bar, choose <b>Allow</b>.</div>
-      <button class="btn" id="p-back-wait">← Back to setup</button>`;
+    el.innerHTML = `<span class="ink2">Allow microphone${app.settings.camera ? ' and camera' : ''} access in Chrome's prompt…</span>
+      <button class="btn" id="p-back-wait">← Setup</button>`;
     $('#p-back-wait').addEventListener('click', () => {
       app.connecting = false;
       go('setup');
@@ -335,20 +337,20 @@ function renderPracticeControls() {
     return;
   }
   if (app.inTake) {
-    el.innerHTML = `<button class="btn big danger" id="p-stop">■ Stop take</button><span class="muted">Feedback appears after the take, so just play.</span>`;
+    el.innerHTML = `<button class="btn huge danger" id="p-stop">■ Stop</button>`;
     $('#p-stop').addEventListener('click', () => session.requestStop('You stopped the take early.'));
     return;
   }
   if (app.calibrating) {
-    el.innerHTML = `<button class="btn" id="p-cal-cancel">Cancel calibration</button>`;
+    el.innerHTML = `<button class="btn" id="p-cal-cancel">Cancel</button>`;
     $('#p-cal-cancel').addEventListener('click', () => session.requestStop('Calibration cancelled.'));
     return;
   }
   if (!session.connected) {
-    el.innerHTML = `<div class="note err stack" style="width:100%">
+    el.innerHTML = `<div class="note err stack">
         <div><b>Microphone unavailable.</b> ${esc(session.micError ?? 'Not connected yet.')}</div>
         <div class="row"><button class="btn primary" id="p-retry">Retry</button>
-        <button class="btn" id="p-metro">Practice with the metronome only (no grading)</button></div>
+        <button class="btn" id="p-metro">Metronome only (no grading)</button></div>
       </div>`;
     $('#p-retry').addEventListener('click', () => {
       session.disconnect();
@@ -357,10 +359,9 @@ function renderPracticeControls() {
     $('#p-metro').addEventListener('click', () => go('setup'));
     return;
   }
-  const cal = session.calibration;
-  el.innerHTML = cal
-    ? `<button class="btn primary big" id="p-start">● Start take</button><button class="btn" id="p-cal">Recalibrate</button><button class="btn" id="p-back">← Setup</button>`
-    : `<button class="btn primary big" id="p-cal">Calibrate (≈10 s)</button><button class="btn" id="p-start">Skip calibration and start take</button><button class="btn" id="p-back">← Setup</button>`;
+  el.innerHTML = session.calibration
+    ? `<button class="btn primary huge" id="p-start">● Start</button><button class="btn" id="p-cal">Recalibrate</button><button class="btn" id="p-back">← Setup</button>`
+    : `<button class="btn primary huge" id="p-cal">Calibrate</button><button class="btn" id="p-start">Skip & start</button><button class="btn" id="p-back">← Setup</button>`;
   $('#p-start').addEventListener('click', startTake);
   $('#p-cal').addEventListener('click', runCalibration);
   $('#p-back').addEventListener('click', () => go('setup'));
@@ -378,13 +379,9 @@ async function runCalibration() {
   renderPracticeControls();
   try {
     const r = await session.calibrate();
-    setPracticeMsg(
-      r.ok
-        ? `<div class="note ok">Calibration done. Ready to record a take.</div>`
-        : `<div class="note warn">Calibration finished with problems. Check the notes on the right, fix what you can, and recalibrate. You can still record a take, but grading may refuse to score it.</div>`,
-    );
+    setPracticeMsg(r.ok ? '' : `<div class="note warn small">Calibration found problems. See <b>Details</b> below.</div>`);
   } catch (e) {
-    setPracticeMsg(`<div class="note warn">${esc((e as Error).message)}</div>`);
+    setPracticeMsg(`<div class="note warn small">${esc((e as Error).message)}</div>`);
   }
   app.calibrating = false;
   resetPracticeLive();
@@ -424,56 +421,47 @@ function renderPracticeSide() {
   const s = app.settings;
   const cal = session.calibration;
   const lat = session.latency();
-  const micLine = session.connected
-    ? `<span class="ic ok">✓</span><div><b>Microphone connected</b>${session.rig ? ' (virtual)' : ''}<div class="meter" id="mic-meter"><div></div></div><div class="small muted">Strum: the bar should jump well above where it sits in silence.</div></div>`
-    : `<span class="ic bad">✕</span><div><b>Microphone</b><div class="small">${esc(session.micError ?? (app.connecting ? 'Waiting for permission…' : 'Not connected'))}</div></div>`;
-  const camLine = !s.camera
-    ? `<span class="ic na">–</span><div><b>Camera off</b><div class="small muted">Audio-only practice. Turn the camera on in Setup to get video review.</div></div>`
-    : session.camera
-      ? `<span class="ic ok">✓</span><div><b>Camera on</b>${session.cameraError ? `<div class="small">${esc(session.cameraError)}</div>` : ''}</div>`
-      : `<span class="ic warn">!</span><div><b>No camera</b><div class="small">${esc(session.cameraError ?? 'Not connected.')}${session.connected ? ' Practice continues audio-only.' : ''}</div></div>`;
-  const calLine = cal
-    ? `<span class="ic ${cal.ok ? 'ok' : 'warn'}">${cal.ok ? '✓' : '!'}</span><div><b>Calibrated</b><div class="small ink2">Noise ${cal.noiseDb.toFixed(0)} dBFS · test strums ${cal.strumsDetected}/4${cal.snrDb !== null ? ` · ${cal.snrDb.toFixed(0)} dB above noise` : ''}</div></div>`
-    : `<span class="ic warn">!</span><div><b>Not calibrated</b><div class="small muted">Calibration measures background noise, checks for click leakage and confirms your strums are detected.</div></div>`;
-  const metroLine = s.clickSound
-    ? `<span class="ic na">🎧</span><div><b>Metronome audible</b><div class="small muted">Headphones recommended. Or use the silent metronome in Setup.</div></div>`
-    : `<span class="ic ok">✓</span><div><b>Silent metronome</b><div class="small muted">Follow the highlight and flash.</div></div>`;
+  const pill = (cls: string, text: string, title = '') => `<span class="pill ${cls}" title="${esc(title)}">${text}</span>`;
+  const pills = [
+    session.connected ? pill('ok', `✓ Mic${session.rig ? ' (virtual)' : ''}`) : pill('bad', '✕ Mic', session.micError ?? ''),
+    !s.camera ? pill('', 'Camera off') : session.camera ? pill('ok', '✓ Camera') : pill('warn', '! No camera · audio only', session.cameraError ?? ''),
+    cal ? pill(cal.ok ? 'ok' : 'warn', `${cal.ok ? '✓' : '!'} Calibrated`) : pill('warn', '! Not calibrated'),
+    s.clickSound ? pill('', '🎧 Headphones recommended') : pill('ok', 'Silent metronome'),
+  ].join('');
 
   side.innerHTML = `
-    <section class="card">
-      <ul class="checklist">
-        <li>${micLine}</li><li>${camLine}</li><li>${calLine}</li><li>${metroLine}</li>
-      </ul>
-      <div class="small muted" style="margin-top:8px">Latency compensation: ${Math.round(lat.total * 1000)} ms (output ${Math.round(lat.output * 1000)} + input ${Math.round(lat.input * 1000)}${lat.inputReported ? '' : ' assumed'} + adjustment ${Math.round(lat.manual * 1000)})</div>
-    </section>
     ${
       session.camera
-        ? `<section class="card stack">
-        <h3>Framing</h3>
-        <div class="cam ${s.mirror ? 'mirrored' : ''}" id="cam">
+        ? `<div class="stack">
+        <div class="cam ${s.mirror ? 'mirrored' : ''}" id="cam" title="Click to move the strumming zone over your strumming hand">
           <div class="mirror" id="cam-mirror"><div class="zone" id="zone"></div></div>
           <div class="rec">REC</div>
-          <div class="cam-label">Box = strumming zone. Click to move it over your strumming hand.</div>
+          <div class="cam-label">Click to move the box over your strumming hand</div>
         </div>
-        <div class="small ink2">Show the strumming hand and the guitar body, from the side or the front, in good light. Keep other moving things out of the box.</div>
-        <div class="row small"><span class="muted">Movement in zone</span><div class="meter" style="flex:1" id="motion-meter"><div></div></div>
+        <div class="row small"><span class="muted">Motion</span><div class="meter" style="flex:1" id="motion-meter"><div></div></div>
         <label class="check small"><input type="checkbox" id="mirror" ${s.mirror ? 'checked' : ''}/> Mirror</label></div>
-      </section>`
+      </div>`
         : ''
     }
-    ${
-      cal
-        ? `<section class="card stack"><h3>Calibration notes</h3>
-        ${cal.messages.length ? `<ul class="notes-list">${cal.messages.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : '<p class="small ink2">No problems found.</p>'}
-        ${
-          cal.medianOffsetMs !== null
-            ? `<p class="small ink2">Your test strums landed ${ms(cal.medianOffsetMs)} from the click (after compensation). This mixes your own timing with any unmeasured device delay, so only use it if you're confident you hit the beats.</p>
-               <button class="btn" id="use-offset">Add ${ms(cal.medianOffsetMs)} to the latency adjustment</button>`
-            : ''
-        }
-      </section>`
-        : ''
-    }`;
+    <div class="stack">
+      <div class="chips">${pills}</div>
+      <details>
+        <summary class="small">Details</summary>
+        <div class="stack small ink2">
+          ${session.micError && !session.connected ? `<p>${esc(session.micError)}</p>` : ''}
+          ${session.cameraError ? `<p>${esc(session.cameraError)}</p>` : ''}
+          ${
+            cal
+              ? `<p>Noise ${cal.noiseDb.toFixed(0)} dBFS · test strums ${cal.strumsDetected}/4${cal.snrDb !== null ? ` · ${cal.snrDb.toFixed(0)} dB above noise` : ''}</p>
+                 ${cal.messages.length ? `<ul class="notes-list">${cal.messages.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+                 ${cal.medianOffsetMs !== null ? `<p>Test strums landed ${ms(cal.medianOffsetMs)} from the click. <button class="btn" id="use-offset">Add to latency adjustment</button></p>` : ''}`
+              : '<p>Calibration (~10 s) measures room noise, checks whether the click reaches the mic, and asks for 4 test strums.</p>'
+          }
+          <p>Latency compensation ${Math.round(lat.total * 1000)} ms (output ${Math.round(lat.output * 1000)} + input ${Math.round(lat.input * 1000)}${lat.inputReported ? '' : ' assumed'} + adjustment ${Math.round(lat.manual * 1000)}).</p>
+          ${s.clickSound ? '<p>Clicks from speakers can leak into the mic. Headphones or the silent metronome (Setup) give the cleanest grading.</p>' : ''}
+        </div>
+      </details>
+    </div>`;
 
   if (session.camera) {
     const cam = $('#cam');
@@ -504,7 +492,7 @@ function renderPracticeSide() {
     app.settings.offsetMs = clamp(Math.round(app.settings.offsetMs + (cal?.medianOffsetMs ?? 0)), -150, 250);
     save();
     renderPracticeSide();
-    setPracticeMsg(`<div class="note">Latency adjustment is now ${ms(app.settings.offsetMs)}. Recalibrate to check.</div>`);
+    setPracticeMsg(`<div class="note small">Latency adjustment is now ${ms(app.settings.offsetMs)}. Recalibrate to check.</div>`);
   });
 }
 
@@ -521,6 +509,11 @@ function resetPracticeLive() {
   setStripPosition($('#p-strip'), -1);
   const pr = $('#p-progress');
   if (pr) pr.style.width = '0';
+}
+
+function showCount(el: HTMLElement, text: string | null) {
+  el.classList.toggle('hidden', text === null);
+  if (text !== null && el.textContent !== text) el.textContent = text;
 }
 
 function updatePracticeLive() {
@@ -541,7 +534,6 @@ function updatePracticeLive() {
   if (ph.kind === 'idle' || !eng.ready) return;
   const now = eng.audibleNow();
   const status = $('#p-status');
-  const sub = $('#p-sub');
   const big = $('#p-countin');
   const strip = $('#p-strip');
   const flash = $('#p-flash');
@@ -550,23 +542,13 @@ function updatePracticeLive() {
 
   if (ph.kind === 'calibrating') {
     if (ph.step === 'quiet') {
-      status.textContent = 'Calibrating 1/2: stay quiet';
-      sub.textContent = 'Measuring background noise, then checking whether the metronome click reaches the mic. Don’t play.';
-      big.classList.add('hidden');
+      status.textContent = 'Stay quiet…';
+      showCount(big, null);
       applyFlash(flash, false, false);
     } else {
       const i = lastAtOrBefore(ph.beats.map((t) => ({ time: t })), now);
-      if (i < 4) {
-        status.textContent = 'Calibrating 2/2: count-in';
-        sub.textContent = 'Strum once on each of the next 4 clicks.';
-        big.classList.remove('hidden');
-        big.textContent = i < 0 ? '…' : String(4 - i);
-      } else {
-        status.textContent = `Strum! (${Math.min(4, i - 3)} of 4)`;
-        sub.textContent = 'One firm strum on each click.';
-        big.classList.remove('hidden');
-        big.textContent = i <= 7 ? '↓' : '…';
-      }
+      status.textContent = i < 4 ? 'Strum once on each click' : `Strum! ${Math.min(4, i - 3)} / 4`;
+      showCount(big, i < 0 ? '…' : i < 4 ? String(4 - i) : i <= 7 ? '↓' : '…');
       applyFlash(flash, i >= 0 && now - ph.beats[i] < 0.09, i === 0 || i === 4);
     }
     return;
@@ -575,23 +557,19 @@ function updatePracticeLive() {
   const s = ph.schedule;
   const total = s.endTime - s.startTime;
   if (now < s.countIn[0].time - 0.02) {
-    status.textContent = 'Get ready…';
-    big.classList.remove('hidden');
-    big.textContent = '…';
+    status.textContent = 'Get ready';
+    showCount(big, '…');
   } else if (now < s.startTime) {
     const i = Math.max(0, lastAtOrBefore(s.countIn, now));
     status.textContent = 'Count-in';
-    sub.textContent = 'Start strumming on the beat after 1.';
-    big.classList.remove('hidden');
-    big.textContent = String(4 - i);
+    showCount(big, String(4 - i));
     setStripPosition(strip, -1);
     applyFlash(flash, now - s.countIn[i].time < 0.09, i === 0);
   } else if (now < s.endTime) {
-    big.classList.add('hidden');
+    showCount(big, null);
     const i = lastAtOrBefore(s.slots, now);
     const sl = s.slots[i];
-    status.textContent = `Bar ${sl.bar + 1} of ${s.slots[s.slots.length - 1].bar + 1}`;
-    sub.textContent = `“${positionName(sl.pos)}” ${sl.direction === 'down' ? '↓' : '↑'} ${sl.stroke === 'strum' ? 'strum' : 'ghost (don’t hit the strings)'}`;
+    status.textContent = `Bar ${sl.bar + 1} / ${s.slots[s.slots.length - 1].bar + 1}`;
     setStripPosition(strip, sl.pos);
     applyFlash(flash, sl.pos % 2 === 0 && now - sl.time < 0.09, sl.pos === 0);
     prog.style.width = `${((now - s.startTime) / total) * 100}%`;
