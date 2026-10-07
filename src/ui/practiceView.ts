@@ -1,0 +1,627 @@
+import { PRESETS, describePattern, findPreset, positionName } from '../core/patterns';
+import { MAX_BPM, MIN_BPM, clamp, lastAtOrBefore } from '../core/timing';
+import type { TakeRecord } from '../app/session';
+import { BAR_CHOICES } from '../app/settings';
+import { addTake, app, ensureConnected, go, latestTake, notify, preview, save, session } from '../app/state';
+import { $, $$, esc } from './dom';
+import { legendHtml, patternStripHtml, setStripPosition } from './patternStrip';
+import { flagsOf, disposeTake } from './sessionsView';
+import { ICONS, switchHtml } from './widgets';
+
+// ───────────────────────── Render ─────────────────────────
+
+export function renderPractice(root: HTMLElement): void {
+  const s = app.settings;
+  const preset = findPreset(s.strokes);
+  root.innerHTML = `
+  <div class="practice-grid">
+    <div class="practice-main">
+      <header>
+        <h1 class="page-title">Strumming practice</h1>
+        <p class="page-sub" id="pr-sub"></p>
+      </header>
+
+      <section class="card controlbar" aria-label="Practice settings">
+        <div class="ctl"><span class="lbl">Pattern</span>
+          <select id="pr-pattern" aria-label="Pattern">
+            ${PRESETS.map((p) => `<option value="${p.id}" ${preset?.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+            ${preset ? '' : '<option value="custom" selected>Custom</option>'}
+          </select>
+        </div>
+        <div class="vsep"></div>
+        <div class="ctl"><span class="lbl">Tempo</span>
+          <span class="stepper">
+            <button id="bpm-dn" aria-label="Slower">−</button>
+            <span class="val"><input id="bpm" type="number" min="${MIN_BPM}" max="${MAX_BPM}" value="${s.bpm}" aria-label="Tempo in BPM"/>BPM</span>
+            <button id="bpm-up" aria-label="Faster">+</button>
+          </span>
+        </div>
+        <div class="vsep"></div>
+        <div class="ctl">
+          <select id="pr-bars" aria-label="Session length" title="Session length">${BAR_CHOICES.map((b) => `<option value="${b}" ${b === s.bars ? 'selected' : ''}>${b} bars</option>`).join('')}</select>
+        </div>
+        <div class="vsep"></div>
+        <div class="ctl"><span class="lbl">Time</span><span class="pill-static" title="Time signature. This version supports 4/4 with eighth-note strokes.">4/4</span></div>
+      </section>
+
+      <section class="card stage" id="pr-stage">
+        <div class="stage-head">
+          <div class="bar-label" id="pr-bar">Ready</div>
+          <div class="progress" aria-label="Take progress"><div id="pr-progress"></div></div>
+          <div class="beats" id="pr-beats">${[1, 2, 3, 4].map((n) => `<div class="b"><span>${n}</span><i></i></div>`).join('')}</div>
+        </div>
+        <div style="position:relative">
+          <div id="pr-strip-wrap"></div>
+          <div class="countin-overlay hidden" id="pr-count"><div class="n"></div><div class="t"></div></div>
+        </div>
+        ${legendHtml()}
+      </section>
+
+      <div class="actions" id="pr-actions"></div>
+      <div id="pr-msg">${app.message}</div>
+    </div>
+
+    <aside class="practice-side">
+      <section class="card" id="pr-camera"></section>
+      <section class="card" id="pr-mic"></section>
+    </aside>
+
+    <section class="card practice-bottom" id="pr-last"></section>
+  </div>`;
+
+  renderStrip();
+  bindControls();
+  refreshPractice();
+}
+
+function renderStrip() {
+  $('#pr-strip-wrap').innerHTML = patternStripHtml(app.settings.strokes, { id: 'pr-strip', editable: true });
+  $$('#pr-strip .cell').forEach((c) =>
+    c.addEventListener('click', () => {
+      if (app.inTake || app.calibrating) return;
+      const i = Number(c.dataset.pos);
+      app.settings.strokes[i] = app.settings.strokes[i] === 'strum' ? 'ghost' : 'strum';
+      save();
+      renderStrip();
+      syncPatternSelect();
+    }),
+  );
+  const d = describePattern(app.settings.strokes);
+  $('#pr-sub').textContent = d.focus;
+}
+
+function syncPatternSelect() {
+  const sel = $('#pr-pattern') as HTMLSelectElement;
+  const preset = findPreset(app.settings.strokes);
+  if (!preset && !sel.querySelector('option[value="custom"]')) sel.insertAdjacentHTML('beforeend', '<option value="custom">Custom</option>');
+  sel.value = preset?.id ?? 'custom';
+}
+
+function bindControls() {
+  const s = app.settings;
+  $('#pr-pattern').addEventListener('change', (e) => {
+    const p = PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value);
+    if (!p) return;
+    s.strokes = [...p.strokes];
+    save();
+    renderStrip();
+    $('#pr-pattern option[value="custom"]')?.remove();
+  });
+  const setBpm = (v: number) => {
+    s.bpm = clamp(Math.round(v) || 80, MIN_BPM, MAX_BPM);
+    ($('#bpm') as HTMLInputElement).value = String(s.bpm);
+    save();
+  };
+  $('#bpm-dn').addEventListener('click', () => !app.inTake && setBpm(s.bpm - 5));
+  $('#bpm-up').addEventListener('click', () => !app.inTake && setBpm(s.bpm + 5));
+  $('#bpm').addEventListener('change', (e) => setBpm(Number((e.target as HTMLInputElement).value)));
+  $('#pr-bars').addEventListener('change', (e) => {
+    s.bars = Number((e.target as HTMLSelectElement).value);
+    save();
+  });
+}
+
+/** Re-render the parts that depend on session state (buttons, camera, mic, last take). */
+export function refreshPractice(): void {
+  if (!$('#pr-actions')) return;
+  renderActions();
+  renderCamera();
+  renderMic();
+  renderLastTake();
+  const busy = app.inTake || app.calibrating;
+  ['#pr-pattern', '#bpm', '#bpm-dn', '#bpm-up', '#pr-bars'].forEach((sel) => (($(sel) as HTMLInputElement).disabled = busy));
+}
+
+function setMsg(html: string) {
+  app.message = html;
+  const el = $('#pr-msg');
+  if (el) el.innerHTML = html;
+}
+
+function renderActions() {
+  const el = $('#pr-actions');
+  const s = app.settings;
+  let primary: string;
+  let secondary = '';
+  if (app.connecting) {
+    primary = `<button class="btn primary big" disabled>Waiting for microphone…</button>`;
+    secondary = `<span class="muted">Allow access in Chrome's prompt near the address bar.</span>`;
+  } else if (app.inTake) {
+    primary = `<button class="btn primary big" id="pr-finish"><span class="ic-sq"></span>Finish take</button>`;
+    secondary = `<span class="muted">Just play. Feedback appears after the take.</span>`;
+  } else if (app.calibrating) {
+    primary = `<button class="btn big" id="pr-cancel">Cancel calibration</button>`;
+  } else {
+    primary = `<button class="btn primary big" id="pr-start"><span class="ic-dot"></span>Start take</button>`;
+    const label = preview.state === 'running' ? '❚❚&nbsp; Pause' : preview.state === 'paused' ? '▶&nbsp; Resume' : '▶&nbsp; Preview';
+    secondary = `<button class="btn big" id="pr-preview" title="Play the guide without recording">${label}</button>${
+      preview.state !== 'stopped' ? '<button class="btn small" id="pr-reset" title="Reset preview to bar 1">↺ Reset</button>' : ''
+    }`;
+  }
+  el.innerHTML = `${primary}${secondary}<div class="vsep"></div>${switchHtml('pr-click', 'Click sound', s.clickSound)}${switchHtml('pr-flash', 'Visual flash', s.flash)}`;
+  $('#pr-flash').addEventListener('change', (e) => {
+    s.flash = (e.target as HTMLInputElement).checked;
+    save();
+  });
+  $('#pr-finish')?.addEventListener('click', () => session.requestStop('You finished the take early.'));
+  $('#pr-cancel')?.addEventListener('click', () => session.requestStop('Calibration cancelled.'));
+  $('#pr-start')?.addEventListener('click', () => startTake());
+  $('#pr-preview')?.addEventListener('click', async () => {
+    if (preview.state === 'running') preview.pause();
+    else await preview.start();
+    renderActions();
+  });
+  $('#pr-reset')?.addEventListener('click', () => {
+    preview.reset();
+    resetLive();
+    renderActions();
+  });
+  $('#pr-click').addEventListener('change', (e) => {
+    s.clickSound = (e.target as HTMLInputElement).checked;
+    save();
+    renderMic();
+  });
+}
+
+function renderCamera() {
+  const el = $('#pr-camera');
+  const s = app.settings;
+  const live = !!session.camera;
+  const status = live
+    ? `<span class="status-tag"><span class="dot ok"></span>Live</span>`
+    : !s.camera
+      ? `<span class="status-tag"><span class="dot"></span>Off</span>`
+      : session.cameraError
+        ? `<span class="status-tag"><span class="dot bad"></span>Unavailable</span>`
+        : `<span class="status-tag"><span class="dot"></span>Not started</span>`;
+  let body: string;
+  if (live) {
+    body = `<div class="cam ${s.mirror ? 'mirrored' : ''} ${app.inTake ? 'recording' : ''}" id="cam" title="Click to move the box over your strumming hand">
+        <div class="mirror" id="cam-mirror"><div class="zone" id="zone"></div></div>
+        <div class="rec">REC</div>
+      </div>
+      <div class="cam-foot" id="cam-foot"></div>`;
+  } else if (!s.camera) {
+    body = `<div class="cam-empty">Camera is off. Practice is audio-only.<button class="btn small" id="cam-on">Turn camera on</button></div>`;
+  } else if (session.cameraError) {
+    body = `<div class="cam-empty">${esc(session.cameraError)}<span class="small">Practice continues audio-only.</span>${session.connected ? '' : '<button class="btn small" id="cam-connect">Retry</button>'}</div>`;
+  } else {
+    body = `<div class="cam-empty">Optional. The camera records your strumming hand so you can replay mistakes.<button class="btn small" id="cam-connect">Enable camera &amp; mic</button></div>`;
+  }
+  el.innerHTML = `<div class="card-head"><h2>Camera</h2>${status}</div>${body}`;
+
+  $('#cam-on')?.addEventListener('click', async () => {
+    s.camera = true;
+    save();
+    session.disconnect();
+    await ensureConnected();
+  });
+  $('#cam-connect')?.addEventListener('click', async () => {
+    session.disconnect();
+    await ensureConnected();
+  });
+  if (live) {
+    const cam = $('#cam');
+    $('#cam-mirror').prepend(session.video);
+    session.video.play().catch(() => undefined);
+    placeZone();
+    cam.addEventListener('click', (e) => {
+      const r = cam.getBoundingClientRect();
+      let fx = (e.clientX - r.left) / r.width;
+      const fy = (e.clientY - r.top) / r.height;
+      if (s.mirror) fx = 1 - fx;
+      const z = s.zone;
+      z.x = clamp(fx - z.w / 2, 0, 1 - z.w);
+      z.y = clamp(fy - z.h / 2, 0, 1 - z.h);
+      save();
+      if (session.tracker) session.tracker.zone = { ...z };
+      placeZone();
+    });
+  }
+}
+
+function placeZone() {
+  const z = app.settings.zone;
+  const el = $('#zone');
+  if (el) Object.assign(el.style, { left: `${z.x * 100}%`, top: `${z.y * 100}%`, width: `${z.w * 100}%`, height: `${z.h * 100}%` });
+}
+
+function renderMic() {
+  const el = $('#pr-mic');
+  const s = app.settings;
+  const cal = session.calibration;
+  let status = `<span class="status-tag" id="mic-status"><span class="dot"></span>Off</span>`;
+  let extra = '';
+  if (app.connecting) status = `<span class="status-tag"><span class="dot warn"></span>Waiting…</span>`;
+  else if (!session.connected && session.micError) {
+    status = `<span class="status-tag"><span class="dot bad"></span>Blocked</span>`;
+    extra = `<div class="note err small">${esc(session.micError)}<div class="row" style="margin-top:8px"><button class="btn small" id="mic-retry">Retry</button><span class="muted">You can still use ▶ Preview without grading.</span></div></div>`;
+  } else if (session.connected) status = `<span class="status-tag" id="mic-status"><span class="dot ok"></span>Listening</span>`;
+  const calLine = !session.connected
+    ? `<span class="muted">Starts when you press Start take.</span>`
+    : app.calibrating
+      ? `<span class="muted">Calibrating…</span>`
+      : cal
+        ? `<span class="${cal.ok ? 'ink2' : 'c-late'}">${cal.ok ? 'Calibrated' : 'Calibration found problems'}${cal.snrDb !== null ? ` · strums ${cal.snrDb.toFixed(0)} dB above noise` : ''}</span> <button class="btn link small" id="mic-cal">Recalibrate</button>`
+        : `<span class="muted">Not calibrated yet. It runs automatically before your first take.</span>`;
+  el.innerHTML = `
+    <div class="card-head"><h2>Microphone</h2>${status}</div>
+    <div class="segmeter" id="mic-meter" aria-hidden="true">${'<i></i>'.repeat(24)}</div>
+    ${extra}
+    <div class="hint">${ICONS.headphones}<span>${s.clickSound ? 'Use headphones for accurate timing.' : 'Silent metronome: follow the arrows and flash.'}</span></div>
+    <div class="small" style="margin-top:10px">${calLine}</div>`;
+  $('#mic-retry')?.addEventListener('click', async () => {
+    session.disconnect();
+    await ensureConnected();
+  });
+  $('#mic-cal')?.addEventListener('click', () => runCalibration());
+}
+
+// ───────────────────────── Last take ─────────────────────────
+
+function renderLastTake() {
+  const el = $('#pr-last');
+  const t = latestTake();
+  if (!t) {
+    el.innerHTML = `<div class="empty-take"><span class="card-title">Last take</span><span>Your score, timing chart and feedback will appear here after your first take.</span></div>`;
+    return;
+  }
+  const a = t.analysis;
+  const g = a.grade;
+  const c = a.confidence;
+  const d = describePattern(t.strokes);
+  const extras = g.counts.extras;
+  const feedback = c.gradable
+    ? [...a.notes.map((n) => n.text), ...(a.camera.status === 'observed' ? a.camera.notes.slice(0, 1).map((n) => `Camera (estimated): ${n.text}`) : [])].slice(0, 3)
+    : c.reasons.slice(0, 2);
+  const flags = flagsOf(t);
+  const dur = t.recording.samples.length / t.recording.sampleRate;
+  el.innerHTML = `
+  <div class="lasttake">
+    <section>
+      <div class="lt-head"><span class="card-title">Last take</span><span class="lt-meta">${a.completedBars} of ${a.totalBars} bars · ${t.bpm} BPM · ${esc(d.title)}</span></div>
+      <div class="lt-scoreline">
+        ${c.gradable ? `<div class="bigscore">${g.score}<small>/ 100</small></div>` : `<div class="bigscore na">Not graded</div>`}
+        ${
+          c.gradable
+            ? `<div class="lt-stats">
+                <div><div class="k">Timing</div><div class="v teal">${g.timingAccuracy}%</div></div>
+                <div><div class="k">Missed</div><div class="v">${g.counts.missed}</div></div>
+                <div><div class="k">Extra</div><div class="v ${extras ? 'amber' : ''}">${extras}</div></div>
+              </div>`
+            : ''
+        }
+      </div>
+      ${c.gradable ? dotChartHtml(t) : ''}
+    </section>
+    <section class="feedback">
+      <h3>${ICONS.wave.replace('<svg', '<svg width="20" height="20" style="color:var(--accent)"')}Feedback</h3>
+      <ul>${feedback.length ? feedback.map((f) => `<li>${esc(f)}</li>`).join('') : '<li>No repeated timing problems in this take.</li>'}</ul>
+      <button class="btn" id="lt-review">▶&nbsp; Review evidence</button>
+    </section>
+    <section>
+      <div class="ink2" style="margin-bottom:10px">Evidence</div>
+      <button class="evidence-thumb" id="lt-thumb" aria-label="Open the take review">
+        ${t.video ? `<video id="lt-video" src="${t.video.url}" muted playsinline preload="auto"></video>` : `<canvas id="lt-wave"></canvas>`}
+        <span class="play"></span>
+        <span class="time">${t.video ? '' : 'audio · '}${mmss(dur)}</span>
+      </button>
+    </section>
+  </div>`;
+  const open = () => {
+    app.currentTakeId = t.id;
+    app.selected = flags[0]?.id ?? null;
+    go('sessions');
+  };
+  $('#lt-review').addEventListener('click', open);
+  $('#lt-thumb').addEventListener('click', open);
+  const v = $('#lt-video') as HTMLVideoElement | null;
+  if (v && t.video) {
+    const at = Math.max(0, (flags[0]?.time ?? t.schedule.startTime) - t.video.offset);
+    v.addEventListener('loadedmetadata', () => {
+      if (v.duration === Infinity) {
+        v.currentTime = 1e101;
+        v.addEventListener('timeupdate', () => (v.currentTime = at), { once: true });
+      } else v.currentTime = at;
+    });
+  }
+  const cv = $('#lt-wave') as HTMLCanvasElement | null;
+  if (cv) drawMiniWave(cv, t);
+}
+
+function mmss(sec: number): string {
+  const m = Math.floor(sec / 60);
+  return `${String(m).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+}
+
+/** One dot per position: average timing across bars (above centre = early, below = late), with the spread as a line. */
+function dotChartHtml(t: TakeRecord): string {
+  const g = t.analysis.grade;
+  const cols = Array.from({ length: 8 }, (_, pos) => {
+    const rs = g.slots.filter((r) => r.slot.pos === pos);
+    if (!rs.length) return '<div class="col"></div>';
+    const half = (rs[0].slot.dur / 2) * 1000;
+    const tol = rs[0].tolerance * 1000;
+    const y = (ms: number) => 50 + clamp(ms / half, -1, 1) * 38;
+    const name = positionName(pos);
+    if (rs[0].slot.stroke === 'ghost') {
+      const hits = rs.filter((r) => r.outcome === 'ghost-hit').length;
+      return hits
+        ? `<div class="col c-ghost" title="“${name}” ghost: audible in ${hits} of ${rs.length} bars"><span class="pt" style="top:50%"></span></div>`
+        : `<div class="col" title="“${name}” ghost: silent in every bar"><span class="pt ghost" style="top:50%"></span></div>`;
+    }
+    const offs = rs.filter((r) => r.offsetMs !== undefined).map((r) => r.offsetMs!);
+    const missed = rs.filter((r) => r.outcome === 'missed').length;
+    if (!offs.length || missed / rs.length >= 0.5) return `<div class="col c-miss" title="“${name}”: missed in ${missed} of ${rs.length} bars"><span class="pt x" style="top:50%"></span></div>`;
+    const mean = offs.reduce((a, b) => a + b, 0) / offs.length;
+    const cls = Math.abs(mean) <= tol ? 'c-ok' : mean > 0 ? 'c-late' : 'c-early';
+    const lo = y(Math.min(...offs));
+    const hi = y(Math.max(...offs));
+    return `<div class="col ${cls}" title="“${name}”: average ${mean >= 0 ? '+' : ''}${Math.round(mean)} ms${missed ? `, missed ${missed}×` : ''}">
+      <span class="rng" style="top:${lo}%;height:${Math.max(2, hi - lo)}%"></span><span class="pt" style="top:${y(mean)}%"></span></div>`;
+  }).join('');
+  return `<div class="dotchart" role="img" aria-label="Average timing per position">${cols}</div>
+    <div class="dot-labels">${['1', '&', '2', '&', '3', '&', '4', '&'].map((l) => `<span>${l}</span>`).join('')}</div>
+    <div class="small muted" style="margin-top:4px">Dot above the line = early, below = late. The line shows the spread across bars.</div>`;
+}
+
+function drawMiniWave(cv: HTMLCanvasElement, t: TakeRecord) {
+  const W = (cv.width = 480);
+  const H = (cv.height = 330);
+  const c = cv.getContext('2d')!;
+  c.fillStyle = '#161616';
+  c.fillRect(0, 0, W, H);
+  c.fillStyle = '#43d6b0';
+  const x = t.recording.samples;
+  const step = Math.max(1, Math.floor(x.length / W));
+  for (let px = 0; px < W; px++) {
+    let p = 0;
+    for (let i = px * step; i < Math.min(x.length, (px + 1) * step); i++) p = Math.max(p, Math.abs(x[i]));
+    const h = Math.min(1, Math.sqrt(p) * 1.3) * (H * 0.42);
+    c.fillRect(px, H / 2 - h, 1, 2 * h);
+  }
+}
+
+// ───────────────────────── Actions ─────────────────────────
+
+async function runCalibration(): Promise<boolean> {
+  if (!(await ensureConnected())) return false;
+  app.calibrating = true;
+  setMsg('');
+  refreshPractice();
+  let ok = false;
+  try {
+    const r = await session.calibrate();
+    ok = r.ok;
+    setMsg(
+      r.ok
+        ? ''
+        : `<div class="note warn small"><b>Calibration found problems:</b><ul class="notes-list">${r.messages.map((m) => `<li>${esc(m)}</li>`).join('')}</ul></div>`,
+    );
+  } catch (e) {
+    setMsg(`<div class="note warn small">${esc((e as Error).message)}</div>`);
+  }
+  app.calibrating = false;
+  resetLive();
+  refreshPractice();
+  return ok;
+}
+
+async function startTake(force = false): Promise<void> {
+  preview.reset();
+  resetLive();
+  setMsg('');
+  if (!(await ensureConnected())) {
+    setMsg(`<div class="note err small">The microphone isn't available, so takes can't be graded. See the Microphone panel. ▶ Preview still works without it.</div>`);
+    return;
+  }
+  // First take of the session: calibrate automatically (≈10 s).
+  if (!session.calibration && !force) {
+    const ok = await runCalibration();
+    if (!ok) {
+      setMsg(
+        `${app.message}<div class="row" style="margin-top:8px"><button class="btn small" id="pr-anyway">Record anyway</button><button class="btn small" id="pr-recal">Calibrate again</button></div>`,
+      );
+      $('#pr-anyway')?.addEventListener('click', () => startTake(true));
+      $('#pr-recal')?.addEventListener('click', () => runCalibration());
+      return;
+    }
+  }
+  app.inTake = true;
+  lockNav(true);
+  refreshPractice();
+  try {
+    const take = await session.runTake();
+    addTake(take, disposeTake);
+    app.inTake = false;
+    lockNav(false);
+    resetLive();
+    notify();
+    $('#pr-last')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) {
+    app.inTake = false;
+    lockNav(false);
+    setMsg(`<div class="note err small">The take failed: ${esc((e as Error).message)}</div>`);
+    refreshPractice();
+  }
+}
+
+function lockNav(lock: boolean) {
+  $$('.nav-btn').forEach((b) => ((b as HTMLButtonElement).disabled = lock && b.dataset.view !== 'practice'));
+}
+
+// ───────────────────────── Live (every frame) ─────────────────────────
+
+let micHold = 0;
+let lastMotion = 0;
+
+function resetLive() {
+  const bar = $('#pr-bar');
+  if (bar) bar.textContent = 'Ready';
+  const pr = $('#pr-progress');
+  if (pr) pr.style.width = '0';
+  setStripPosition($('#pr-strip'), -1);
+  showOverlay(null);
+  setBeat(-1);
+  applyFlash($('#pr-stage'), false, false);
+}
+
+function showOverlay(n: string | null, t = '') {
+  const el = $('#pr-count');
+  if (!el) return;
+  el.classList.toggle('hidden', n === null);
+  if (n === null) return;
+  const nEl = el.querySelector('.n')!;
+  const tEl = el.querySelector('.t')!;
+  if (nEl.textContent !== n) nEl.textContent = n;
+  if (tEl.textContent !== t) tEl.textContent = t;
+}
+
+function setBeat(beat: number) {
+  $$('#pr-beats .b').forEach((b, i) => b.classList.toggle('on', i === beat));
+}
+
+function setText(sel: string, text: string) {
+  const el = $(sel);
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+export function applyFlash(el: HTMLElement | null, on: boolean, bar: boolean): void {
+  if (!el) return;
+  const show = on && app.settings.flash;
+  el.classList.toggle('flash', show && !bar);
+  el.classList.toggle('flash-bar', show && bar);
+}
+
+export function updatePracticeLive(): void {
+  const eng = session.engine;
+  // Mic meter + status
+  const meter = $('#mic-meter');
+  if (meter && eng.ready && session.connected) {
+    micHold = Math.max(eng.level, micHold * 0.94);
+    const db = 20 * Math.log10(micHold + 1e-6);
+    const lit = Math.round(clamp((db + 60) / 60, 0, 1) * 24);
+    meter.querySelectorAll('i').forEach((seg, i) => {
+      seg.classList.toggle('on', i < lit);
+      seg.classList.toggle('hot', i >= 21);
+    });
+    const st = $('#mic-status');
+    if (st) {
+      const [cls, txt] = micHold > 0.97 ? ['bad', 'Too loud'] : db > -45 ? ['ok', 'Signal good'] : ['', 'Quiet'];
+      const html = `<span class="dot ${cls}"></span>${txt}`;
+      if (st.innerHTML !== html) st.innerHTML = html;
+    }
+  }
+  // Camera hand status
+  const foot = $('#cam-foot');
+  if (foot && session.tracker) {
+    if (session.tracker.liveEnergy > 0.01) lastMotion = performance.now();
+    $('#zone')?.classList.toggle('moving', performance.now() - lastMotion < 400);
+    const visible = performance.now() - lastMotion < 1500;
+    const html = visible
+      ? '<span class="okmark">✓</span><span>Hand visible</span>'
+      : '<span class="dot"></span><span>No movement in the box. Click the preview to move it over your strumming hand.</span>';
+    if (foot.dataset.v !== String(visible)) {
+      foot.dataset.v = String(visible);
+      foot.innerHTML = html;
+    }
+  }
+
+  if (!eng.ready) return;
+  const ph = session.phase;
+  const stage = $('#pr-stage');
+  const strip = $('#pr-strip');
+  const prog = $('#pr-progress');
+  if (!stage) return;
+  const now = eng.audibleNow();
+
+  if (ph.kind === 'calibrating') {
+    setStripPosition(strip, -1);
+    if (ph.step === 'quiet') {
+      setText('#pr-bar', 'Calibrating');
+      showOverlay('…', 'Stay quiet. Measuring room noise.');
+      setBeat(-1);
+      applyFlash(stage, false, false);
+    } else {
+      const i = lastAtOrBefore(ph.beats.map((time) => ({ time })), now);
+      setText('#pr-bar', 'Calibrating');
+      if (i < 4) showOverlay(i < 0 ? '…' : String(4 - i), 'Then strum once on each click');
+      else showOverlay(i <= 7 ? '↓' : '…', i <= 7 ? `Test strum ${i - 3} of 4` : 'Checking…');
+      setBeat(i >= 0 ? i % 4 : -1);
+      applyFlash(stage, i >= 0 && now - ph.beats[i] < 0.09, i === 0 || i === 4);
+    }
+    return;
+  }
+
+  if (ph.kind === 'take') {
+    const s = ph.schedule;
+    const bars = s.slots[s.slots.length - 1].bar + 1;
+    if (now < s.countIn[0].time - 0.02) {
+      setText('#pr-bar', 'Get ready');
+      showOverlay('…', 'Count-in');
+    } else if (now < s.startTime) {
+      const i = Math.max(0, lastAtOrBefore(s.countIn, now));
+      setText('#pr-bar', 'Count-in');
+      showOverlay(String(4 - i), 'Start on the next 1');
+      setBeat(i);
+      setStripPosition(strip, -1);
+      applyFlash(stage, now - s.countIn[i].time < 0.09, i === 0);
+    } else if (now < s.endTime) {
+      showOverlay(null);
+      const sl = s.slots[lastAtOrBefore(s.slots, now)];
+      setText('#pr-bar', `Bar ${sl.bar + 1} of ${bars}`);
+      setStripPosition(strip, sl.pos);
+      setBeat(Math.floor(sl.pos / 2));
+      applyFlash(stage, sl.pos % 2 === 0 && now - sl.time < 0.09, sl.pos === 0);
+      prog.style.width = `${((now - s.startTime) / (s.endTime - s.startTime)) * 100}%`;
+    } else {
+      setText('#pr-bar', 'Analysing…');
+      showOverlay(null);
+      setStripPosition(strip, -1);
+      setBeat(-1);
+      applyFlash(stage, false, false);
+      prog.style.width = '100%';
+    }
+    return;
+  }
+
+  // Preview metronome (no recording).
+  const cur = preview.current();
+  if (!cur) {
+    if (preview.state === 'running') setText('#pr-bar', 'Starting…');
+    return;
+  }
+  if (cur.kind === 'countin') {
+    setText('#pr-bar', 'Count-in');
+    showOverlay(String(4 - cur.pos), 'Preview');
+    setBeat(cur.pos);
+    setStripPosition(strip, -1);
+    applyFlash(stage, now - cur.time < 0.09, cur.pos === 0);
+  } else {
+    showOverlay(null);
+    setText('#pr-bar', `Preview · bar ${cur.bar + 1}`);
+    setStripPosition(strip, cur.pos);
+    setBeat(Math.floor(cur.pos / 2));
+    applyFlash(stage, cur.pos % 2 === 0 && now - cur.time < 0.09, cur.pos === 0);
+  }
+}

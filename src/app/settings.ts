@@ -17,6 +17,8 @@ export interface Settings {
   offsetMs: number;
   zone: Zone;
   mirror: boolean;
+  /** Arrow colours: down/up. */
+  arrowPalette: 'green-red' | 'amber-blue';
 }
 
 export const BAR_CHOICES = [2, 4, 8, 12, 16];
@@ -34,6 +36,7 @@ const DEFAULTS: Settings = {
   offsetMs: 0,
   zone: { x: 0.3, y: 0.2, w: 0.4, h: 0.6 },
   mirror: true,
+  arrowPalette: 'green-red',
 };
 
 const KEY = 'strum-coach.settings.v1';
@@ -46,6 +49,7 @@ export function loadSettings(): Settings {
     s.bpm = clamp(Math.round(s.bpm) || DEFAULTS.bpm, MIN_BPM, MAX_BPM);
     if (!BAR_CHOICES.includes(s.bars)) s.bars = DEFAULTS.bars;
     if (!Array.isArray(s.strokes) || s.strokes.length !== 8 || s.strokes.some((x) => x !== 'strum' && x !== 'ghost')) s.strokes = [...DEFAULTS.strokes];
+    if (s.arrowPalette !== 'green-red' && s.arrowPalette !== 'amber-blue') s.arrowPalette = DEFAULTS.arrowPalette;
     if (!(s.clickPitch in CLICK_PITCHES)) s.clickPitch = DEFAULTS.clickPitch;
     s.offsetMs = clamp(Number(s.offsetMs) || 0, -150, 250);
     return s;

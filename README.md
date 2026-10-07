@@ -24,9 +24,12 @@ npm run build      # type-check and build static files into dist/
 
 ### Practice loop
 
-1. **Setup.** Choose a preset or toggle positions between *strum* and *ghost*. Down strokes are green, up strokes red, and ghosts are faded with a dashed outline. Then set tempo (40–200 BPM), session length (2–16 bars), metronome sound (or the silent visual-only metronome), flash, click pitch (low/medium/high), and camera on/off. **▶ Start / ⏸ Pause / ↺ Reset** preview the guide without recording. Tempo changes apply live.
-2. **Practice.** The app asks for mic access (and camera access if enabled). **Calibrate** (~10 s) measures background noise, checks whether the click leaks into the mic, and asks for four test strums. Then press **Start take**. The practice screen is mostly a full-width strip of large arrows. You get a one-bar count-in (a giant 4 → 1 over the strip), then the take with the current stroke highlighted, a beat flash, bar counter and progress bar. Status checks and calibration notes sit under a compact "Details" toggle. Feedback waits until the take is over.
-3. **Results.** You see the score (or "not graded" with reasons), detection confidence, counts, and a bar-by-position evidence grid. The flagged events list replays ±1–2 s around a mistake (video or audio, optional 0.5× slow motion) with a timeline of expected strokes, the on-time window and detected attacks. Audio findings and camera observations are listed separately. You can download the take as WAV/WebM or delete it.
+The app has four pages in a left sidebar:
+
+- **Practice** (one calm screen). Pick the pattern, tempo and length in the control bar. The main card shows the bar counter, progress, beat dots and the arrow strip: down strokes green, up strokes red (or amber/blue in Settings), ghost strokes as dashed outline arrows, and the current stroke highlighted. Press **Start take**: the first time, the app asks for the mic (and camera) and runs a ~10 s calibration. Then there's a giant 4 → 1 count-in and the take. **Preview** plays the guide without recording (pause/resume/reset, live tempo changes). The Camera and Microphone cards show the framing box ("Hand visible"), a level meter and signal status. After a take, the **Last take** card shows the score, timing, missed and extra counts, a per-position timing chart, the top feedback and an evidence thumbnail.
+- **Sessions:** the full review for each take in this tab (up to 10): evidence grid, flagged events, segment replay with an overlaid timeline, audio findings vs camera observations, scoring breakdown, download and delete.
+- **Patterns:** presets plus an editor (click a position to toggle strum/ghost), with an explanation and preview.
+- **Settings:** click sound, pitch, volume and "&" click; visual flash; arrow colours; camera and mirror; calibration and latency adjustment.
 
 **Persistence:** a take lives only in the tab's memory. Refreshing, closing the tab, deleting, or recording a new take discards it. Settings (tempo, pattern, options, zone) are saved in `localStorage`.
 
