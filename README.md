@@ -34,10 +34,11 @@ Five pages in the left sidebar:
   - The Camera and Microphone cards show framing ("Hand visible") and the input level. After a take, **Last take** shows the score, timing, missed and extra counts, a per-position timing chart, top feedback and an evidence thumbnail.
 - **Chords:** chord practice.
   - **Diagrams:** each chord is drawn as a standard chart, with ○ for an open string, ✕ for "don't play", and dots where fingers go, numbered and coloured per finger (index blue, middle green, ring amber, pinky purple). Barres are drawn as bars.
-  - **Rotation:** pick exactly which chords appear (31 chords: majors, minors, 7ths, maj7s, m7s, sus/add), or let it choose **N random chords**. Order is shuffle or in order.
+  - **Rotation:** pick exactly which chords appear, or let it choose **N random chords**. The library has 58 chords: open and barre majors and minors, 7ths, maj7s, m7s, 6ths, sus/add, power chords, and slash chords (thumb-over shapes such as D/F# show a **T** marker). Order is shuffle, in order, or **Focus weak**, which shows chords you miss more often more often, using your all-time results kept in this browser.
   - **Saved sets:** save the current selection under a name. "My list" (A, Amaj7/AM7, Dmaj7, D7, Em) is included; add your own, e.g. a set per song.
   - **The loop:** a chord appears → it waits as long as you like for a strum → about 0.8 s later you get ✓ correct, ✗ "sounded more like Dmaj7", or ? "not sure, strum again". It also shows which chord notes it heard or missed, and which string didn't seem to ring. Auto-advance after a correct chord is optional.
   - **Hide fingering:** the diagram stays hidden until you've been graded.
+  - **Camera finger check (beta):** MediaPipe's hand tracker runs in the browser. After a one-time 4-tap fretboard setup (nut and 5th fret, on the low E and high e strings), the app estimates which string and fret each fingertip is on, and adds a camera verdict next to the audio one, e.g. "ring finger looks like it's on the e string, fret 2 (should be B string, fret 2)". Grading still comes from the sound. The ~8 MB model downloads once from Google and video stays in the browser.
   - **Session stats:** correct, accuracy, best streak and per-chord accuracy. "Not sure" attempts don't count against you.
 - **Sessions:** full review of each strumming take in this tab (up to 10): evidence grid, flagged events, segment replay with an overlaid timeline, audio findings vs camera observations, scoring breakdown, download and delete.
 - **Patterns:** strum pattern presets plus an editor (click a position to toggle strum/ghost), with explanations and preview.
@@ -94,6 +95,10 @@ A blind detector needs one threshold everywhere, and generic onset detectors man
 6. **Extras:** ghost positions, second hits and off-grid sounds need 20% more than the strum threshold *and* ≥ 20% breadth, so ringing never counts as a ghost hit.
 7. **Offset check:** if the strums line up best with the grid shifted by more than the on-time window, the app says so (a latency problem, or genuine dragging/rushing). If the shift exceeds a quarter of an eighth, it searches around where the strums actually are, but still grades against the real beat.
 
+### Camera finger check
+
+The 4 taps define a homography between the camera image and a flat fretboard plane, where fret positions follow real fret spacing (fret f at 1 − 2^(−f/12) of the scale length). Fingertip landmarks from the frames around each strum (−0.3 s to +0.8 s) are mapped into that plane. The fretting hand is the one whose fingertips fall on the neck. The median string and fret per finger is compared with the diagram: ±0.6 string spacing, and between the right fret wires with some slack. With fewer than 3 usable frames, or fewer than half the fingers visible, it says "couldn't see your fretting hand" rather than guessing. Hand-landmark chord classifiers reach ~88–98% in recent studies, but no published method locates frets automatically, hence the manual setup. See `docs/RESEARCH.md`.
+
 ## Strumming score
 
 - **Matching:** each detected attack belongs to the nearest eighth-note position (within half an eighth). Each expected strum takes at most one attack. Other attacks are **double** extras, and attacks at ghost positions are **hits on a ghost**. Ghost positions never count as missed.
@@ -104,7 +109,7 @@ A blind detector needs one threshold everywhere, and generic onset detectors man
 
 ## Verification
 
-`npm test` runs 87 tests on controlled, synthesized input: Karplus–Strong strings, room noise, metronome bleed and detuning.
+`npm test` runs 95 tests on controlled, synthesized input: Karplus–Strong strings, room noise, metronome bleed and detuning.
 
 **Strumming:**
 - Drift-free scheduling and tempo changes.
@@ -137,10 +142,15 @@ A blind detector needs one threshold everywhere, and generic onset detectors man
 
 **Harness:** `http://localhost:5173/?harness` replaces the mic and camera with a scripted virtual guitarist that runs through the real pipeline. The Chords page gains "virtual strum" buttons. A banner is always shown, and the harness is never used in normal practice.
 
+## Research and roadmap
+
+See [`docs/RESEARCH.md`](docs/RESEARCH.md) for findings from real recordings, the literature on each part of the system, and a ranked list of what to build next (per-user strum profile, one-tap corrections, strum direction from hand tracking, chord-changes drill, practice history, and more).
+
 ## Limitations (honest list)
 
 - **Tuned on synthetic audio.** Real guitars, rooms and mics vary. Both the strum detector and the chord model were validated on synthesized strings, not recordings of your guitar. Expect occasional "not sure" results, and tell me what you see.
 - **Chord recognition limits:** some shapes are nearly indistinguishable by sound alone (G / G7 / Gmaj7, C / Cadd9). Strings whose note is an overtone of another string (e.g. the high e in A) can't be confirmed silent. Very out-of-tune guitars (> 45 cents) won't match. The app recognises the chords in its library only.
+- **Camera finger check** depends on the fretboard setup and a clear view of the fretting hand. Fingers hide each other, and a moved camera needs a new setup. It's only verified on synthetic landmark data and a live model load, not yet on a real hand.
 - **Song chord sets** aren't built in. Make a set for each song you're learning in the chord picker.
 - **Rhythm grading doesn't check chords,** and audio can't tell down from up strokes.
 - **Latency is estimated, not loop-measured.** Use the sync check for Bluetooth headphones.

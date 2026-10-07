@@ -1,6 +1,7 @@
 import { STRING_NAMES, type ChordShape, type Finger } from '../core/chords';
 
-export const FINGER_NAMES: Record<number, string> = { 1: 'Index', 2: 'Middle', 3: 'Ring', 4: 'Pinky' };
+export const FINGER_NAMES: Record<number, string> = { 1: 'Index', 2: 'Middle', 3: 'Ring', 4: 'Pinky', 5: 'Thumb' };
+const fingerMark = (f: number) => (f === 5 ? 'T' : String(f));
 
 /**
  * Standard chord chart: strings run vertically (low E on the left), frets horizontally, nut at top.
@@ -49,13 +50,13 @@ export function chordDiagramSvg(ch: ChordShape, opts: { size?: 'lg' | 'sm'; show
     if (typeof f !== 'number' || f === 0) return;
     const finger = ch.fingers[s] as Finger;
     if (b && finger === b.finger && f === b.fret && s >= b.from && s <= b.to) return;
-    parts.push(`<circle cx="${sx(s)}" cy="${fy(f)}" r="9" fill="var(--f${finger})"/>`, `<text x="${sx(s)}" y="${fy(f) + 4.5}" class="fnum">${finger}</text>`);
+    parts.push(`<circle cx="${sx(s)}" cy="${fy(f)}" r="9" fill="var(--f${finger})"/>`, `<text x="${sx(s)}" y="${fy(f) + 4.5}" class="fnum">${fingerMark(finger)}</text>`);
   });
   if (showNames) {
     STRING_NAMES.forEach((n, s) => parts.push(`<text x="${sx(s)}" y="${h - 6}" class="sname">${n}</text>`));
   }
   const label = `${ch.name} chord diagram: ${ch.frets
-    .map((f, s) => `${STRING_NAMES[s]} ${f === 'x' ? 'not played' : f === 0 ? 'open' : `fret ${f}, ${FINGER_NAMES[ch.fingers[s]].toLowerCase()} finger`}`)
+    .map((f, s) => `${STRING_NAMES[s]} ${f === 'x' ? 'not played' : f === 0 ? 'open' : `fret ${f}, ${FINGER_NAMES[ch.fingers[s]].toLowerCase()}${ch.fingers[s] === 5 ? '' : ' finger'}`}`)
     .join('; ')}`;
   return `<svg class="chord-svg ${opts.size ?? 'lg'}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}">${parts.join('')}</svg>`;
 }
@@ -63,6 +64,7 @@ export function chordDiagramSvg(ch: ChordShape, opts: { size?: 'lg' | 'sm'; show
 export function fingerLegendHtml(): string {
   return `<div class="finger-legend">
     ${[1, 2, 3, 4].map((f) => `<span><i style="background:var(--f${f})">${f}</i>${FINGER_NAMES[f]}</span>`).join('')}
+    <span><i style="background:var(--f5)">T</i>Thumb (over the neck)</span>
     <span><b class="lg-open">○</b>Play open</span>
     <span><b class="lg-mute">✕</b>Don't play</span>
   </div>`;

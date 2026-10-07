@@ -5,15 +5,19 @@
   "description": "Browser-based guitar strumming practice: pattern metronome, mic-based timing grades, synchronized camera review.",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "node scripts/copy-mediapipe.mjs && vite",
+    "build": "node scripts/copy-mediapipe.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "postinstall": "node scripts/copy-mediapipe.mjs"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
     "vite": "^8.3.3",
     "vitest": "^5.0.3"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.1.0"
   }
 }

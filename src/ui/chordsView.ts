@@ -2,6 +2,8 @@ import { CHORDS, CHORD_BY_ID, GROUPS, MY_LIST, STRING_NAMES, chordMidi, type Cho
 import type { ChordJudgement } from '../core/chordModel';
 import { clamp } from '../core/timing';
 import { ChordListener, type ListenState } from '../app/chordListener';
+import { HandTracker } from '../app/handTracker';
+import { checkFingers, fretboardMaps, frettingTips, TIP_INDEX, type Pt, type VisualCheck } from '../core/fretboard';
 import { app, ensureConnected, harnessMode, save, session } from '../app/state';
 import { $, $$, esc } from './dom';
 import { chordDiagramSvg, fingerLegendHtml } from './chordDiagram';
@@ -28,7 +30,44 @@ const cs = {
   timer: 0,
   stats: { correct: 0, wrong: 0, unsure: 0, streak: 0, best: 0, per: new Map<string, PerChord>() },
   error: '',
+  /** performance.now() when the current strum was heard (for picking camera frames). */
+  heardAt: 0,
+  visual: null as VisualCheck | null,
+  /** Fretboard setup: which of the 4 taps we're on (null = not setting up). */
+  calibStep: null as number | null,
+  calibPts: [] as Pt[],
+  tracker: new HandTracker(),
 };
+
+// ───────────────────────── All-time progress (adaptive practice) ─────────────────────────
+
+const PROGRESS_KEY = 'strum-coach.chordProgress.v1';
+type Progress = Record<string, { c: number; w: number }>;
+function loadProgress(): Progress {
+  try {
+    return JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}') as Progress;
+  } catch {
+    return {};
+  }
+}
+function recordProgress(id: string, correct: boolean) {
+  const p = loadProgress();
+  const e = (p[id] ??= { c: 0, w: 0 });
+  correct ? e.c++ : e.w++;
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(p));
+  } catch {
+    /* storage unavailable */
+  }
+}
+/**
+ * Adaptive weight: chords you miss more often (or haven't tried) come up more. Error rate uses a
+ * +1/+2 prior so a new chord starts at 50%; weight = 1 + 3 × error rate (1× when mastered, 2.5× new).
+ */
+function weakWeight(id: string, p: Progress): number {
+  const e = p[id] ?? { c: 0, w: 0 };
+  return 1 + (3 * (e.w + 1)) / (e.c + e.w + 2);
+}
 
 let root: HTMLElement;
 
@@ -70,12 +109,14 @@ export function renderChords(el: HTMLElement): void {
     </div>
     <aside class="chords-side">
       <section class="card" id="ch-rotation"></section>
+      <section class="card" id="ch-camera"></section>
       <section class="card" id="ch-stats"></section>
     </aside>
     <section class="card chords-picker hidden" id="ch-picker"></section>
   </div>`;
   renderStage();
   renderRotation();
+  renderCamera();
   renderStats();
   renderPicker();
   renderHarness();
@@ -84,6 +125,8 @@ export function renderChords(el: HTMLElement): void {
 export function stopChords(): void {
   clearTimeout(cs.timer);
   cs.listener?.stop();
+  cs.tracker.stop();
+  cs.calibStep = null;
   cs.running = false;
   cs.listen = 'off';
 }
@@ -95,13 +138,18 @@ async function start() {
     renderStage();
     return;
   }
-  if (!(await ensureConnected(false))) {
+  if (!(await ensureConnected(cfg().cameraCheck))) {
     cs.error = session.micError ?? 'The microphone is not available.';
     renderStage();
     return;
   }
+  if (cfg().cameraCheck && session.camera && cs.tracker.state !== 'ready') {
+    renderCamera();
+    void cs.tracker.start(session.video, () => renderCamera());
+  }
   cs.listener ??= new ChordListener(session.engine, onResult, (s) => {
     cs.listen = s;
+    if (s === 'heard') cs.heardAt = performance.now();
     renderStatus();
   });
   cs.listener.start();
@@ -118,10 +166,16 @@ function nextChord() {
     cs.current = rot[cs.inOrderIdx];
   } else {
     const pool = rot.length > 1 ? rot.filter((c) => c !== cs.current) : rot;
-    cs.current = pool[Math.floor(Math.random() * pool.length)];
+    if (cfg().order === 'weak') {
+      const p = loadProgress();
+      const w = pool.map((c) => weakWeight(c.id, p));
+      let r = Math.random() * w.reduce((a, b) => a + b, 0);
+      cs.current = pool.find((_, i) => (r -= w[i]) <= 0) ?? pool[pool.length - 1];
+    } else cs.current = pool[Math.floor(Math.random() * pool.length)];
   }
   cs.number++;
   cs.last = null;
+  cs.visual = null;
   cs.revealed = !cfg().hideFingering;
   cs.listener?.arm(cs.current);
   renderStage();
@@ -129,6 +183,15 @@ function nextChord() {
 
 function onResult(j: ChordJudgement) {
   cs.last = j;
+  if (j.verdict !== 'unsure') recordProgress(j.expected.id, j.verdict === 'correct');
+  // Camera: frames from just before the strum to while it rang.
+  const fb = cfg().fretboard;
+  cs.visual = null;
+  if (cfg().cameraCheck && fb && cs.tracker.state === 'ready') {
+    const frames = cs.tracker.between(cs.heardAt - 300, cs.heardAt + 800).map((f) => f.hands);
+    const t = frettingTips(frames, fb);
+    cs.visual = checkFingers(j.expected, t.perFinger, t.framesWithHand);
+  }
   const st = cs.stats;
   const per = st.per.get(j.expected.id) ?? { correct: 0, wrong: 0, unsure: 0 };
   per[j.verdict]++;
@@ -227,8 +290,14 @@ function resultHtml(): string {
       : j.verdict === 'wrong'
         ? `<div class="verdict bad">✗ Not quite. Sounded more like <b>${esc(j.best.chord.name)}</b></div>`
         : `<div class="verdict unsure">? Not sure. Strum again</div>`;
+  const v = cs.visual;
+  const visual = v
+    ? `<div class="visual-check ${v.verdict}"><b>Camera (estimate):</b> ${
+        v.verdict === 'match' ? '✓ ' : v.verdict === 'mismatch' ? '✗ ' : ''
+      }${esc(v.summary)}</div>`
+    : '';
   return `${head}<p class="small ink2">${esc(j.reason)}</p>
-    <div class="note-chips" title="Notes the model heard (pitch classes)">${chips.join('')}</div>${j.verdict !== 'correct' ? quiet : ''}${close}`;
+    <div class="note-chips" title="Notes the model heard (pitch classes)">${chips.join('')}</div>${j.verdict !== 'correct' ? quiet : ''}${close}${visual}`;
 }
 
 // ───────────────────────── Side cards ─────────────────────────
@@ -254,7 +323,8 @@ function renderRotation() {
     ${c.source === 'chosen' ? `<button class="btn small" id="ch-edit">${cs.pickerOpen ? 'Close chord picker' : 'Choose chords…'}</button>` : ''}
     <div class="setting"><div>Order</div><div class="seg" id="ch-order">
       <button data-ord="shuffle" aria-pressed="${c.order === 'shuffle'}">Shuffle</button>
-      <button data-ord="in-order" aria-pressed="${c.order === 'in-order'}">In order</button></div></div>
+      <button data-ord="in-order" aria-pressed="${c.order === 'in-order'}">In order</button>
+      <button data-ord="weak" aria-pressed="${c.order === 'weak'}" title="Chords you miss more often come up more often (uses your results across sessions)">Focus weak</button></div></div>
     <div class="setting"><div><div>Hide fingering</div><div class="desc">Play from memory; the diagram appears after you're graded.</div></div>${switchHtml('ch-hide', '', c.hideFingering)}</div>
     <div class="setting"><div><div>Auto-advance</div><div class="desc">Move on after a correct chord.</div></div>${switchHtml('ch-auto', '', c.autoAdvance)}</div>`;
   $$('#ch-source button').forEach((b) =>
@@ -292,7 +362,7 @@ function renderRotation() {
   });
   $$('#ch-order button').forEach((b) =>
     b.addEventListener('click', () => {
-      c.order = b.dataset.ord as 'shuffle' | 'in-order';
+      c.order = b.dataset.ord as 'shuffle' | 'in-order' | 'weak';
       cs.inOrderIdx = -1;
       save();
       renderRotation();
@@ -437,9 +507,185 @@ function renderHarness() {
 
 let hold = 0;
 export function updateChordsLive(): void {
+  drawOverlay();
   const meter = $('#ch-meter');
   if (!meter || !session.engine.ready) return;
   hold = Math.max(session.engine.level, hold * 0.93);
   const lit = Math.round(clamp((20 * Math.log10(hold + 1e-6) + 60) / 60, 0, 1) * 16);
   meter.querySelectorAll('i').forEach((s, i) => s.classList.toggle('on', i < lit));
+}
+
+// ───────────────────────── Camera finger check ─────────────────────────
+
+const CALIB_STEPS = [
+  'Tap where the thickest string (low E) meets the nut.',
+  'Tap where the thinnest string (high e) meets the nut.',
+  'Tap where the high e string crosses the 5th fret wire (the metal bar after the 5th fret).',
+  'Tap where the low E string crosses the 5th fret wire.',
+];
+
+function renderCamera() {
+  const el = $('#ch-camera');
+  if (!el) return;
+  const c = cfg();
+  const live = !!session.camera;
+  const tr = cs.tracker;
+  const status = !c.cameraCheck
+    ? ''
+    : tr.state === 'loading'
+      ? '<span class="status-tag"><span class="dot warn"></span>Loading hand model…</span>'
+      : tr.state === 'error'
+        ? '<span class="status-tag"><span class="dot bad"></span>Unavailable</span>'
+        : tr.state === 'ready'
+          ? '<span class="status-tag"><span class="dot ok"></span>Tracking</span>'
+          : '';
+  el.innerHTML = `
+    <div class="card-head"><h2>Camera finger check</h2>${status}</div>
+    <div class="setting"><div><div>Check fingers with the camera <span class="beta">beta</span></div><div class="desc">Adds a camera estimate of where your fingers are, next to the audio verdict. Grading still comes from the sound.</div></div>${switchHtml('ch-cam', '', c.cameraCheck)}</div>
+    ${
+      c.cameraCheck
+        ? `${tr.state === 'error' ? `<div class="note err small">${esc(tr.error)}</div>` : ''}
+           ${session.cameraError ? `<div class="note err small">${esc(session.cameraError)}</div>` : ''}
+           ${
+             live
+               ? `<div class="cam fb-cam ${app.settings.mirror ? 'mirrored' : ''}" id="fb-cam">
+                    <div class="mirror" id="fb-mirror"><canvas id="fb-overlay"></canvas></div>
+                  </div>
+                  <div class="small ${cs.calibStep !== null ? 'calib-step' : 'ink2'}" id="fb-help">${
+                    cs.calibStep !== null
+                      ? `Fretboard setup ${cs.calibStep + 1}/4: ${CALIB_STEPS[cs.calibStep]}`
+                      : c.fretboard
+                        ? 'Fretboard set up. The grid shows where the app thinks the strings and frets are; redo it if it drifts or the camera moves.'
+                        : 'Point the camera at the guitar neck (frets 0–5 and your fretting hand), then set up the fretboard.'
+                  }</div>
+                  <div class="row">${
+                    cs.calibStep !== null
+                      ? '<button class="btn small" id="fb-cancel">Cancel setup</button>'
+                      : `<button class="btn small ${c.fretboard ? '' : 'primary'}" id="fb-setup">${c.fretboard ? 'Redo fretboard setup' : 'Set up fretboard'}</button>`
+                  }</div>`
+               : `<p class="small ink2">${app.connecting ? 'Starting the camera…' : 'The camera starts with chord practice.'}</p>`
+           }
+           <p class="small muted">Uses Google's MediaPipe hand tracker in your browser. The ~8 MB model downloads once, and video never leaves your computer. It's an estimate: fingers can hide each other, and the check is only as good as the fretboard setup.</p>`
+        : ''
+    }`;
+
+  $('#ch-cam').addEventListener('change', async (e) => {
+    c.cameraCheck = (e.target as HTMLInputElement).checked;
+    save();
+    if (c.cameraCheck) await enableCamera();
+    else cs.tracker.stop();
+    renderCamera();
+  });
+  $('#fb-setup')?.addEventListener('click', () => {
+    cs.calibStep = 0;
+    cs.calibPts = [];
+    renderCamera();
+  });
+  $('#fb-cancel')?.addEventListener('click', () => {
+    cs.calibStep = null;
+    renderCamera();
+  });
+  const cam = $('#fb-cam');
+  if (cam) {
+    $('#fb-mirror').prepend(session.video);
+    session.video.play().catch(() => undefined);
+    const fit = () => session.video.videoWidth && (cam.style.aspectRatio = `${session.video.videoWidth} / ${session.video.videoHeight}`);
+    fit();
+    session.video.addEventListener('loadedmetadata', fit, { once: true });
+    cam.addEventListener('click', (e) => {
+      if (cs.calibStep === null) return;
+      const r = cam.getBoundingClientRect();
+      let x = (e.clientX - r.left) / r.width;
+      const y = (e.clientY - r.top) / r.height;
+      if (app.settings.mirror) x = 1 - x; // store un-mirrored camera coordinates
+      cs.calibPts.push({ x, y });
+      cs.calibStep++;
+      if (cs.calibStep >= 4) {
+        const [nutLow, nutHigh, fret5High, fret5Low] = cs.calibPts;
+        try {
+          fretboardMaps({ nutLow, nutHigh, fret5High, fret5Low }); // validates the points
+          c.fretboard = { nutLow, nutHigh, fret5High, fret5Low };
+          save();
+        } catch {
+          /* degenerate taps: ignore and let them redo */
+        }
+        cs.calibStep = null;
+      }
+      renderCamera();
+    });
+  }
+}
+
+async function enableCamera() {
+  if (!session.camera) {
+    const wasRunning = cs.running;
+    if (wasRunning) cs.listener?.stop();
+    session.disconnect();
+    await ensureConnected(true);
+    if (wasRunning && cs.current) {
+      cs.listener?.start();
+      cs.listener?.arm(cs.current);
+    }
+  }
+  renderCamera();
+  if (session.camera) await cs.tracker.start(session.video, () => renderCamera());
+}
+
+/** Draw the fretboard grid, calibration taps and detected fingertips over the camera preview. */
+function drawOverlay() {
+  const cv = $('#fb-overlay') as HTMLCanvasElement | null;
+  if (!cv) return;
+  const W = cv.clientWidth;
+  const H = cv.clientHeight;
+  if (cv.width !== W || cv.height !== H) {
+    cv.width = W;
+    cv.height = H;
+  }
+  const g = cv.getContext('2d')!;
+  g.clearRect(0, 0, W, H);
+  const fb = cfg().fretboard;
+  if (fb && cs.calibStep === null) {
+    const m = fretboardMaps(fb);
+    g.strokeStyle = 'rgba(245,178,61,0.75)';
+    g.lineWidth = 1.5;
+    for (let f = 0; f <= 7; f++) {
+      const a = m.project(f, -0.2);
+      const b = m.project(f, 5.2);
+      g.lineWidth = f === 0 ? 3 : 1.2;
+      g.beginPath();
+      g.moveTo(a.x * W, a.y * H);
+      g.lineTo(b.x * W, b.y * H);
+      g.stroke();
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.45)';
+    g.lineWidth = 1;
+    for (let s = 0; s < 6; s++) {
+      const a = m.project(0, s);
+      const b = m.project(7, s);
+      g.beginPath();
+      g.moveTo(a.x * W, a.y * H);
+      g.lineTo(b.x * W, b.y * H);
+      g.stroke();
+    }
+  }
+  g.fillStyle = '#f5b23d';
+  for (const p of cs.calibPts.slice(0, cs.calibStep ?? 0)) {
+    g.beginPath();
+    g.arc(p.x * W, p.y * H, 6, 0, Math.PI * 2);
+    g.fill();
+  }
+  const fr = cs.tracker.latest();
+  if (fr && performance.now() - fr.at < 500) {
+    const css = getComputedStyle(document.documentElement);
+    for (const hand of fr.hands) {
+      for (const [finger, idx] of Object.entries(TIP_INDEX)) {
+        const p = hand[idx];
+        if (!p) continue;
+        g.fillStyle = css.getPropertyValue(`--f${finger}`).trim() || '#fff';
+        g.beginPath();
+        g.arc(p.x * W, p.y * H, 5, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
 }

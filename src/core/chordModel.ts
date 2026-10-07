@@ -206,7 +206,24 @@ export interface ChordJudgement {
   reason: string;
 }
 
+/**
+ * Chords that sound nearly identical by construction: the same set of notes (a slash chord and its
+ * base chord, D6 and Bm7, Csus2 and Gsus4), or a power chord (root + fifth) inside a fuller chord on
+ * the same root. Between these, a close result counts as correct with a note, never as "wrong".
+ */
+export function relatedChords(a: ChordShape, b: ChordShape): boolean {
+  const pa = new Set(a.tones);
+  const pb = new Set(b.tones);
+  const same = pa.size === pb.size && [...pa].every((t) => pb.has(t));
+  if (same) return true;
+  const isPower = (c: ChordShape) => c.group === 'Power';
+  const sub = (x: Set<string>, y: Set<string>) => [...x].every((t) => y.has(t));
+  return (isPower(a) && a.tones[0] === b.tones[0] && sub(pa, pb)) || (isPower(b) && b.tones[0] === a.tones[0] && sub(pb, pa));
+}
+
 export const JUDGE_RULES = {
+  /** Tie allowance between related chords (see relatedChords). */
+  relatedTie: 0.04,
   /** Minimum explained fraction for any chord to count as recognised. */
   minScore: 0.35,
   /** The expected chord counts as correct if it is within this of the best score. */
@@ -227,7 +244,11 @@ export function judgeChord(a: ChordAnalysis, expected: ChordShape): ChordJudgeme
   const gap = best.score - exp.score;
   const sounding = expected.frets.map((f, s) => (f === 'x' ? -1 : s)).filter((s) => s >= 0);
   const rival = a.ranking.find((r) => r.chord.id !== expected.id);
-  const closeCall = rival && Math.abs(rival.score - exp.score) <= JUDGE_RULES.tie ? rival.chord.name : null;
+  const related = best.chord.id !== expected.id && relatedChords(best.chord, expected);
+  const closeCall =
+    rival && (Math.abs(rival.score - exp.score) <= JUDGE_RULES.tie || (relatedChords(rival.chord, expected) && Math.abs(rival.score - exp.score) <= JUDGE_RULES.relatedTie))
+      ? rival.chord.name
+      : null;
   const masked = maskedNotes(chordMidi(expected));
   const quietStrings = exp.stringLevels.map((lv, i) => (lv < SILENT_LEVEL && !masked[i] ? sounding[i] : -1)).filter((s) => s >= 0);
   let verdict: ChordVerdict;
@@ -235,9 +256,14 @@ export function judgeChord(a: ChordAnalysis, expected: ChordShape): ChordJudgeme
   if (best.score < JUDGE_RULES.minScore) {
     verdict = 'unsure';
     reason = "That didn't sound clearly like a chord. Strum all the strings in the shape firmly and let them ring.";
-  } else if (gap <= JUDGE_RULES.tie) {
+  } else if (gap <= JUDGE_RULES.tie || (related && gap <= JUDGE_RULES.relatedTie)) {
     verdict = 'correct';
-    reason = gap === 0 ? `Best match out of ${a.ranking.length} chords.` : `Practically tied with ${best.chord.name}, so it counts as correct.`;
+    reason =
+      gap === 0
+        ? `Best match out of ${a.ranking.length} chords.`
+        : related
+          ? `${expected.name} and ${best.chord.name} use the same notes${best.chord.group === 'Power' || expected.group === 'Power' ? ' (a power chord is the root and fifth of the full chord)' : ''}, so they sound almost identical. Counted as correct.`
+          : `Practically tied with ${best.chord.name}, so it counts as correct.`;
   } else if (gap > JUDGE_RULES.wrongGap) {
     verdict = 'wrong';
     reason = `Sounded more like ${best.chord.name}.`;

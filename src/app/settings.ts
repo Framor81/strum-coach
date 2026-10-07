@@ -1,4 +1,5 @@
 import { CHORD_BY_ID, MY_LIST } from '../core/chords';
+import type { FretboardCalibration } from '../core/fretboard';
 import { CLICK_PITCHES, type ClickPitch } from '../core/onsets';
 import { PRESETS, type Stroke } from '../core/patterns';
 import { MAX_BPM, MIN_BPM, clamp } from '../core/timing';
@@ -30,11 +31,16 @@ export interface ChordSettings {
   source: 'chosen' | 'random';
   chosen: string[];
   randomCount: number;
-  order: 'shuffle' | 'in-order';
+  /** 'weak' = adaptive: chords you get wrong more often come up more often. */
+  order: 'shuffle' | 'in-order' | 'weak';
   hideFingering: boolean;
   autoAdvance: boolean;
   /** Named chord sets you saved (e.g. for a song). */
   sets: { name: string; ids: string[] }[];
+  /** Check finger placement with the camera (supplements the audio verdict). */
+  cameraCheck: boolean;
+  /** Four tapped fretboard points (camera coordinates), or null until set up. */
+  fretboard: FretboardCalibration | null;
 }
 
 export const BAR_CHOICES = [2, 4, 8, 12, 16];
@@ -62,6 +68,8 @@ const DEFAULTS: Settings = {
     hideFingering: false,
     autoAdvance: true,
     sets: [{ name: 'My list', ids: [...MY_LIST] }],
+    cameraCheck: false,
+    fretboard: null,
   },
 };
 
@@ -84,9 +92,13 @@ export function loadSettings(): Settings {
     ch.chosen = valid(ch.chosen);
     if (!ch.chosen.length) ch.chosen = [...MY_LIST];
     ch.source = ch.source === 'random' ? 'random' : 'chosen';
-    ch.order = ch.order === 'in-order' ? 'in-order' : 'shuffle';
+    ch.order = ch.order === 'in-order' || ch.order === 'weak' ? ch.order : 'shuffle';
     ch.randomCount = clamp(Math.round(Number(ch.randomCount) || 4), 2, 12);
     ch.sets = Array.isArray(ch.sets) ? ch.sets.filter((x) => x && typeof x.name === 'string').map((x) => ({ name: x.name.slice(0, 40), ids: valid(x.ids) })) : [];
+    const okPt = (p: unknown) => !!p && typeof (p as { x: unknown }).x === 'number' && typeof (p as { y: unknown }).y === 'number';
+    const fb = ch.fretboard as FretboardCalibration | null;
+    ch.fretboard = fb && okPt(fb.nutLow) && okPt(fb.nutHigh) && okPt(fb.fret5High) && okPt(fb.fret5Low) ? fb : null;
+    ch.cameraCheck = !!ch.cameraCheck;
     s.chords = ch;
     return s;
   } catch {
