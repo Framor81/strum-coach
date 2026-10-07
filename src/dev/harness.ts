@@ -5,7 +5,7 @@
 // capture, onset detection, grading, MediaRecorder, motion tracking and alignment.
 // It is never active in normal use, and the UI shows a banner whenever it is.
 
-import { renderTake, synthStrum } from '../core/synth';
+import { renderTake, synthChord, synthStrum } from '../core/synth';
 import type { Slot, TakeSchedule } from '../core/timing';
 import type { AudioEngine } from '../app/audio';
 
@@ -123,6 +123,18 @@ export class VirtualRig {
         hit(s.time, s.direction, l);
       }
     }
+  }
+
+  /** Chord practice: strum a chord (MIDI notes) into the virtual mic right now. */
+  strumNotes(midi: number[], seed = Math.floor(Math.random() * 1e6)): void {
+    const ctx = this.engine.ctx;
+    const data = synthChord(ctx.sampleRate, midi, { seed, jitterCents: 4, seconds: 1.6 });
+    const b = new AudioBuffer({ length: data.length, sampleRate: ctx.sampleRate, numberOfChannels: 1 });
+    b.copyToChannel(data, 0);
+    const src = new AudioBufferSourceNode(ctx, { buffer: b });
+    const g = new GainNode(ctx, { gain: this.scenario.level ?? 0.8 });
+    src.connect(g).connect(this.input);
+    src.start();
   }
 
   cancel(): void {

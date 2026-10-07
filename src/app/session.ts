@@ -87,7 +87,8 @@ export class PracticeSession {
   }
 
   /** Ask for mic (required for grading) and camera (optional). */
-  async connect(): Promise<void> {
+  /** Connect the mic, plus the camera when `withCamera` (defaults to the camera setting). */
+  async connect(withCamera = this.settings().camera): Promise<void> {
     await this.engine.init();
     this.disconnect();
     const sc = this.scenario();
@@ -95,10 +96,10 @@ export class PracticeSession {
     if (sc) {
       this.rig = new VirtualRig(this.engine, sc);
       this.engine.setInput(this.rig.input);
-      this.camera = s.camera ? this.rig.cameraStream : null;
+      this.camera = withCamera ? this.rig.cameraStream : null;
     } else {
       const gen = ++this.connectGen;
-      const r = await requestMedia(s.camera);
+      const r = await requestMedia(withCamera);
       if (gen !== this.connectGen) {
         // A newer connect() superseded this one while the permission prompt was open.
         stopStream(r.mic);

@@ -1,8 +1,11 @@
 # Strum Coach
 
-A browser app for practicing guitar strumming patterns. Pick a pattern, follow the synchronized metronome and moving highlight, and record a short take. Afterwards you get a transparent timing grade, a per-stroke evidence map, and synchronized replay of each flagged mistake.
+A browser app for two kinds of guitar practice:
 
-Everything runs locally in the browser. There are no accounts, no backend and no paid APIs. Recordings never leave the tab.
+1. **Strumming:** follow a strum pattern with a synchronized metronome and big arrow guide, record a take, and get a transparent timing grade with replayable evidence of each mistake.
+2. **Chords:** a chord appears with a fingering diagram. Strum it whenever you're ready, and a local model listens and says whether it was the right chord. It's untimed and endless, with an optional hidden-fingering test mode.
+
+Everything runs locally in the browser. There are no accounts, no backend and no paid APIs. Audio and video never leave the tab.
 
 ## Quick start
 
@@ -13,97 +16,108 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-Other commands:
-
 ```bash
-npm test           # unit + end-to-end synthetic-audio tests (Vitest)
+npm test           # unit + synthetic-audio tests (Vitest)
 npm run build      # type-check and build static files into dist/
 ```
 
-`dist/` is a static site and can be hosted anywhere served over **https** (browsers only allow mic and camera on https or `localhost`).
+`dist/` is a static site. Host it anywhere that serves **https**: browsers only allow mic and camera on https or `localhost`.
 
-### Practice loop
+## The app
 
-The app has four pages in a left sidebar:
+Five pages in the left sidebar:
 
-- **Practice** (one calm screen). Pick the pattern, tempo and length in the control bar. The main card shows the bar counter, progress, beat dots and the arrow strip: down strokes green, up strokes red (or amber/blue in Settings), ghost strokes as dashed outline arrows, and the current stroke highlighted. Press **Start take**: the first time, the app asks for the mic (and camera) and runs a ~10 s calibration. Then there's a giant 4 → 1 count-in and the take. **Preview** plays the guide without recording (pause/resume/reset, live tempo changes). The Camera and Microphone cards show the framing box ("Hand visible"), a level meter and signal status. After a take, the **Last take** card shows the score, timing, missed and extra counts, a per-position timing chart, the top feedback and an evidence thumbnail.
-- **Sessions:** the full review for each take in this tab (up to 10): evidence grid, flagged events, segment replay with an overlaid timeline, audio findings vs camera observations, scoring breakdown, download and delete.
-- **Patterns:** presets plus an editor (click a position to toggle strum/ghost), with an explanation and preview.
-- **Settings:** click sound, pitch, volume and "&" click; visual flash; arrow colours; camera and mirror; calibration and latency adjustment; a **beep/flash sync check** for output delay the browser doesn't report (e.g. Bluetooth headphones), which also feeds grading.
+- **Strumming:** one calm screen.
+  - Pick the pattern, tempo and length in the control bar.
+  - The main card shows the bar counter, progress, beat dots and the arrow strip: down strokes green, up strokes red (or amber/blue), ghost strokes as dashed outline arrows, and the current stroke highlighted.
+  - **Start take** asks for the mic (and optional camera), runs a ~10 s calibration the first time, then gives a giant 4 → 1 count-in and records. **Preview** plays the guide without recording, with live tempo changes.
+  - The Camera and Microphone cards show framing ("Hand visible") and the input level. After a take, **Last take** shows the score, timing, missed and extra counts, a per-position timing chart, top feedback and an evidence thumbnail.
+- **Chords:** chord practice.
+  - **Diagrams:** each chord is drawn as a standard chart, with ○ for an open string, ✕ for "don't play", and dots where fingers go, numbered and coloured per finger (index blue, middle green, ring amber, pinky purple). Barres are drawn as bars.
+  - **Rotation:** pick exactly which chords appear (31 chords: majors, minors, 7ths, maj7s, m7s, sus/add), or let it choose **N random chords**. Order is shuffle or in order.
+  - **Saved sets:** save the current selection under a name. "My list" (A, Amaj7/AM7, Dmaj7, D7, Em) is included; add your own, e.g. a set per song.
+  - **The loop:** a chord appears → it waits as long as you like for a strum → about 0.8 s later you get ✓ correct, ✗ "sounded more like Dmaj7", or ? "not sure, strum again". It also shows which chord notes it heard or missed, and which string didn't seem to ring. Auto-advance after a correct chord is optional.
+  - **Hide fingering:** the diagram stays hidden until you've been graded.
+  - **Session stats:** correct, accuracy, best streak and per-chord accuracy. "Not sure" attempts don't count against you.
+- **Sessions:** full review of each strumming take in this tab (up to 10): evidence grid, flagged events, segment replay with an overlaid timeline, audio findings vs camera observations, scoring breakdown, download and delete.
+- **Patterns:** strum pattern presets plus an editor (click a position to toggle strum/ghost), with explanations and preview.
+- **Settings:** metronome sound, pitch, volume and "&" click; visual flash; arrow colours; camera and mirror; calibration; latency adjustment; and a **beep/flash sync check** for output delay the browser doesn't report (e.g. Bluetooth headphones).
 
-**Persistence:** a take lives only in the tab's memory. Refreshing, closing the tab, deleting, or recording a new take discards it. Settings (tempo, pattern, options, zone) are saved in `localStorage`.
+**Persistence:** takes and chord-session stats live only in the tab's memory and are gone after a refresh. Settings, chosen chords and saved chord sets are kept in `localStorage`.
 
 ## Why this stack
 
-The project folder was empty, so I picked the lightest setup that keeps the signal-processing code testable: **Vite + TypeScript, no UI framework, no runtime dependencies**. The DSP (FFT, onset detection, grading, motion analysis) is plain TypeScript in `src/core/` and runs in both the browser and Node, so Vitest can check it against synthetic audio. The UI is a few hundred lines of DOM code, which a three-screen app doesn't need a framework for.
+The project started empty, so it uses the lightest setup that keeps the signal processing testable: **Vite + TypeScript, no UI framework, no runtime dependencies**. All DSP and models (FFT, strum detection, grading, chord recognition, motion analysis) are plain TypeScript in `src/core/`. It runs in both the browser and Node, so Vitest checks it against synthetic audio.
 
 ## How it works
 
 | Concern | Approach |
 |---|---|
-| Timing source | Everything runs on the `AudioContext` clock. A take's clicks are all scheduled up front, sample-accurately. Visuals follow the *audible* clock: the later of `getOutputTimestamp()` and the reported output latency, plus any extra delay you set in the sync check, drawn ~25 ms ahead to cover display latency. Highlights switch on instantly (no fade-in), so they land with the beep. |
-| Recording | An `AudioWorklet` captures raw mono PCM stamped with `currentFrame`, so recorded audio and the schedule share one clock. Browser echo cancellation, noise suppression and AGC are disabled. |
-| Latency | Expected strum time = scheduled click + speaker output delay (measured from `getOutputTimestamp`) + mic input delay (reported by the track, else an assumed 10 ms) + optional manual adjustment. Calibration reports your median test-strum offset and can add it to the adjustment. |
-| Click rejection | Clicks are sine tones with a Gaussian envelope, so they stay spectrally narrow. You pick the pitch: Low 880/659 Hz (default), Medium 1319/988 Hz, or High 2093/1568 Hz. The detector ignores ±350 Hz around the chosen tones and their 2nd harmonics. All three pitches are tested for click rejection and strum sensitivity. |
-| Strum detection | Log band-energy flux (~10.7 ms frames, 2.7 ms hop, ~300 Hz bands, 80 Hz–8 kHz). Each band is floored at the measured noise + 6 dB and compared with its own maximum over the previous ~30 ms. This avoids false triggers from strings beating against each other. Peaks closer than min(80 ms, 45% of an eighth) merge into one strum. |
-| Video | `MediaRecorder` records camera + mic. The recording is aligned to the raw capture by cross-correlating its audio track. If that fails, it falls back to the recorder start time, and the UI says so. |
-| Camera motion | Frame differencing at 160×120 inside a user-placed "strumming zone": motion energy and the vertical centroid of changed pixels for each frame (`requestVideoFrameCallback`). |
+| Timing | Everything runs on the `AudioContext` clock. A take's clicks are scheduled up front, sample-accurately. Visuals follow the *audible* clock (the later of `getOutputTimestamp()` and the reported output latency, plus any delay set in the sync check), drawn ~25 ms ahead to cover display latency, and switch on instantly so they land with the beep. |
+| Recording | An `AudioWorklet` captures raw mono PCM stamped with `currentFrame`. Browser echo cancellation, noise suppression and AGC are disabled. Chord practice streams the same capture continuously into a 4 s ring buffer. |
+| Latency | Expected strum time = scheduled click + speaker output delay + mic input delay (reported, else 10 ms assumed) + sync-check delay + optional manual adjustment. |
+| Click rejection | Clicks are Gaussian-windowed sine tones (Low 880/659 Hz by default, Medium, or High). The strum detector ignores ±350 Hz around them and their 2nd harmonics. |
+| Strum detection | Log band-energy flux (≈10.7 ms frames, 2.7 ms hop, ~300 Hz bands). Each band is compared with its own maximum over the previous ~30 ms, so beating strings don't trigger. **Background noise always comes from moments you aren't playing:** calibration, the pre-roll/count-in, or quiet stretches, never from the ringing guitar. A re-strum over ringing strings counts if it rises ≥ 2 dB or has a strong spectral attack. |
+| Chord recognition | Analysis by synthesis (details below). |
+| Video | `MediaRecorder` video is aligned to the raw capture by cross-correlating its audio track. If that fails, it falls back to the recorder start time, and the UI says so. |
+| Camera motion | Frame differencing at 160×120 inside a movable "strumming zone": motion energy and the vertical centroid of changed pixels, per frame. |
 
-## Scoring
+### Chord recognition model
 
-- **Matching:** each detected attack belongs to the nearest eighth-note position, as long as it's within half an eighth note. Each expected strum takes at most one attack (the closest). Other attacks at a strum position are **double** extras. Any attack at a ghost position is a **hit on a ghost** (extra). Ghost positions never count as missed.
-- **On-time window:** `±clamp(20% of an eighth note, 30 ms, 70 ms)`. That's ±70 ms at 60 BPM, ±50 ms at 120 BPM and ±30 ms at 200 BPM. Matched attacks outside the window are early or late.
-- **Score** = `100 × max(0, (onTime × 1 + (early + late) × 0.5 − extras × 0.5) / expectedStrums)`.
-- **Timing accuracy** = on-time ÷ expected strums. The average signed offset shows rushing (−) or dragging (+).
-- **Detection confidence is separate from the score.** The take is **not graded** (no number shown) when strums are less than 8 dB above the noise, the recording peaks below −50 dBFS, there are fewer than 30% as many attacks as expected strums, there are more than 1.5 attacks per eighth-note position, or more than 5% of the audio is missing. Confidence is **medium** when strums are 8–15 dB above noise, more than 1% of samples clip, calibration found click bleed with an audible metronome, or there are small audio gaps. Interrupted takes are graded on completed bars only.
+When a strum is heard, the model analyses the ringing chord 80–750 ms after the attack:
+
+1. **Spectrum:** average magnitude spectrum (16k-point FFT, ≈3 Hz resolution, 70 Hz–4.5 kHz), square-root compressed, broadband floor removed.
+2. **Prediction per chord:** each sounding string of the chord's fingering predicts a comb of harmonic peaks at its exact (slightly stretched) frequencies.
+3. **Fit:** per-string loudnesses are fitted with non-negative least squares. **Score = fraction of the spectrum the chord explains**, minus 0.03 for each chord note that clearly didn't ring. (Notes hidden under another string's overtones are exempt, since they can't be confirmed either way.)
+4. **Tuning:** tried from −45 to +45 cents, so a slightly out-of-tune guitar still matches.
+5. **Verdict:**
+   - **correct:** the shown chord scores best (or within 0.005 of best) and explains ≥ 35% of the sound
+   - **wrong:** another chord scores > 0.02 higher; the app names it
+   - **unsure:** anything in between
+
+It's a hand-built model, not a trained network, so its reasoning is inspectable. The "heard notes" display comes from the same fit across all guitar notes.
+
+## Strumming score
+
+- **Matching:** each detected attack belongs to the nearest eighth-note position (within half an eighth). Each expected strum takes at most one attack. Other attacks are **double** extras, and attacks at ghost positions are **hits on a ghost**. Ghost positions never count as missed.
+- **On-time window:** `±clamp(20% of an eighth note, 30 ms, 70 ms)`, which scales with tempo.
+- **Score** = `100 × max(0, (onTime + 0.5 × (early + late) − 0.5 × extras) / expectedStrums)`.
+- **Detection confidence is separate from the score.** If strums are less than 8 dB above the noise, the audio is nearly silent, there are implausibly few or many attacks, or audio is missing, the take is **not graded** and the reasons are shown.
 
 ## Verification
 
-`npm test` runs 57 tests. The detection and grading tests use controlled, synthesized input: Karplus–Strong strums with string spread, room noise and metronome bleed.
+`npm test` runs 72 tests on controlled, synthesized input: Karplus–Strong strings, room noise, metronome bleed and detuning.
 
-- **Synchronization:** schedules stay drift-free over 16 bars at awkward tempos, the preview clock keeps a continuous pulse across tempo changes, and grading stays correct at 60/140/200 BPM over repeated bars.
-- **Outcomes:** on-time, early, late, missed, ghost hit and double hits are each produced from controlled attack lists and from rendered audio. Each attack is matched at most once, the window scales with tempo, attacks during the count-in are ignored, and latency compensation is applied.
-- **Ghost strokes** never count as missed.
-- **Detector:** all strums are found within 10 ms at 44.1/48 kHz and 60–180 BPM with click bleed. It reports nothing for noise alone, nothing for loud clicks alone, and one attack for a long ringing chord.
-- **Low confidence:** silent and noise-buried takes are refused with reasons. Interrupted takes grade only completed bars.
-- **Camera:** direction is reported when motion is regular, inverted motion is flagged without inventing a technique explanation, random motion is labeled uncertain, and stalls on ghost strokes are detected. A/V alignment recovers a known offset within 3 ms.
+**Strumming:**
+- Drift-free scheduling and tempo changes.
+- Correct on-time / early / late / missed / ghost-hit / double outcomes, tempo-scaled windows and latency compensation.
+- Ghost strokes are never missed.
+- The detector finds every strum within 10 ms with click bleed at all three pitches.
+- **Soft upstrokes over strings that keep ringing** are all detected (regression test for the "ringing raises the level" issue).
+- Silent and noisy takes are refused, and interrupted takes are graded on completed bars.
+- Camera motion analysis and A/V alignment are tested too.
 
-**Browser end-to-end (Chrome, via the harness below):**
+**Chords:**
+- Every chord shape sounds exactly its intended notes, and every fretted string has a finger.
+- All 31 chords are recognised clean, and on an out-of-tune (−35 cents), noisy guitar.
+- Within your list (A, Amaj7, Dmaj7, D7, Em), every wrong chord is judged **wrong**, never accepted.
+- Room noise gives "unsure"; a muted B string is noticed and named.
+- **Listener:** waits for the strum, hears a **re-strum while the previous chord still rings** (including a softer one), and ignores a ringing tail when nothing new is strummed.
+- **Full decision matrix** (31 chords played × 31 expected, four tuning/noise conditions): the right chord is never rejected as wrong (at worst "not sure"), and wrong chords are falsely accepted in ≤ 7 of 930 cases. Those are acoustically near-identical shapes: G / G7 / Gmaj7, C / Cadd9, and occasionally minor vs major when strings are ±10 cents out of tune. The app says when two chords are too close to tell apart.
 
-| Scenario | Result |
-|---|---|
-| Mixed mistakes (scripted: 2& +95 ms, 4 −85 ms, 3& missed, ghost on 3 hit, double +110 ms) | Detected: late +94, early −86, missed, ghost hit, double +119. Score 88 = (21 + 2×0.5 − 2×0.5)/24 |
-| Every "&" late ~90 ms | 12 late, score 75. Notes: "Repeatedly late: 2&, 3&, 4& (+89 ms)" and "&" vs numbers +89 vs −1 ms |
-| Loud metronome bleed through the "mic" | 100, no false attacks. Calibration reports that the click is audible but filtered |
-| Silent / very noisy | Not graded, with reasons. Calibration reports 0/4 test strums |
-| Stopped during bar 3 | "Stopped early" banner, 2 of 4 bars graded |
-| Hand freezes on ghosts (virtual camera) | "Movement continued through 0 of 8 ghost strokes", stalls listed per position; direction matched 24/24 |
-| Clean take with camera | 8/8 ghosts moving, direction matched 32/32 |
-| Evidence alignment | Video matched to mic audio (corr 0.99). The strum frame appears 25–55 ms after the audio attack (≈1–1.5 frames at 30 fps), and no flash appears at the missed strum |
-| Mic/camera blocked | Explains how to re-allow in Chrome, offers Retry and metronome-only practice |
+**Browser end-to-end** (Chrome, via the harness):
+- Scripted strumming mistakes are detected as scripted (e.g. late +94 vs +95 ms).
+- Video frames line up with audio events within about 1–1.5 frames.
+- Chord practice grades virtual strums ✓ / ✗ ("sounded more like Amaj7") 0.7–0.9 s after the strum, including a correct re-strum over a still-ringing wrong chord.
 
-**In-browser harness.** Open `http://localhost:5173/?harness` to replace the mic and camera with a scripted virtual guitarist: synthesized strums in the AudioContext plus a canvas "camera". This exercises the real pipeline end to end (worklet capture, MediaRecorder, motion tracking, alignment, grading, UI). Choose a scenario in Setup. A banner is always shown in this mode, and it is never used in normal practice.
-
-## Implemented
-
-- Pattern presets and an editor, plus explanations (including auto-generated ones for custom patterns)
-- Adjustable tempo, start/pause/reset preview, count-in, optional beat flash, click pitch (low/medium/high), click on "&", volume, silent metronome
-- Large pattern indicator with down/up arrows, distinct strum/ghost styling and a moving highlight through every position
-- Session length in bars, countdown, bar counter, progress
-- Calibration: noise floor, click-leak check, 4 test strums, suggested latency offset, camera zone check
-- Camera preview with a movable strumming zone, a live motion meter and mirroring
-- Mic-based attack detection, one-to-one matching, tempo-scaled tolerance, transparent score, timing accuracy, missed and extra counts, confidence kept separate from score, refusal to grade unreliable takes
-- Evidence grid, flagged-event list, segment replay with an overlaid timeline (expected stroke, on-time window, detected attack, motion trace), slow motion, full-take playback
-- Grounded audio notes (repeated late/early/missed positions, "&" vs number offsets, ghost hits, doubles, overall drift, first-half vs second-half). Camera notes are only reported above confidence thresholds and are otherwise labeled uncertain.
-- Graceful handling of a pending permission prompt (guidance plus a way back), audio device failure (timeout plus Retry), denied or missing mic (retry plus metronome-only practice), denied or missing camera (audio-only), mic unplugged, camera stopped, tab hidden, audio interruption, and manual stop (partial grading)
-- WAV/WebM download, delete take
+**Harness:** `http://localhost:5173/?harness` replaces the mic and camera with a scripted virtual guitarist that runs through the real pipeline. The Chords page gains "virtual strum" buttons. A banner is always shown, and the harness is never used in normal practice.
 
 ## Limitations (honest list)
 
-- **Rhythm only.** The app grades attack timing. It can't tell whether you played the right chord, and it can't tell down from up strokes using audio.
-- **Thresholds are tuned on synthetic audio.** Real guitars, rooms and mics vary. Very soft upstrokes at fast tempos in noisy rooms can be missed, and percussive noises near the guitar can count as attacks. The confidence checks catch the obvious cases, not every one.
-- **Latency is estimated, not loop-measured.** Output delay comes from the browser and input delay from the device report (or a 10 ms assumption). Bluetooth headphones add delay Chrome may not report, so use the manual adjustment. The calibration offset mixes device delay with your own timing.
-- **Camera analysis is a heuristic, not hand tracking.** It sees *where pixels change* in the zone. Direction is only reported when motion is clearly periodic at the beat rate, which needs good light, ≥3 frames per stroke (fast tempos at 30 fps are borderline), the hand dominating the zone, and an upright camera. Otherwise observations are labeled uncertain and the synchronized video is the evidence.
-- **Video sync** is accurate to roughly a frame (~33 ms) when audio matching succeeds. The fallback estimate can be off by ~100 ms, and the UI says which method was used.
-- **Real-hardware testing:** the pipeline was verified with synthetic input (unit tests + harness), plus the permission-denied path in a real browser. It hasn't been tuned against recordings of a real guitar in this build, so expect to adjust the latency offset once.
-- **Desktop Chrome only** has been targeted. Takes are not stored after refresh, there is no take history, only 4/4 with eighth-note subdivisions is supported, and there's no count-in-length option.
+- **Tuned on synthetic audio.** Real guitars, rooms and mics vary. Both the strum detector and the chord model were validated on synthesized strings, not recordings of your guitar. Expect occasional "not sure" results, and tell me what you see.
+- **Chord recognition limits:** some shapes are nearly indistinguishable by sound alone (G / G7 / Gmaj7, C / Cadd9). Strings whose note is an overtone of another string (e.g. the high e in A) can't be confirmed silent. Very out-of-tune guitars (> 45 cents) won't match. The app recognises the chords in its library only.
+- **Song chord sets** aren't built in. Make a set for each song you're learning in the chord picker.
+- **Rhythm grading doesn't check chords,** and audio can't tell down from up strokes.
+- **Latency is estimated, not loop-measured.** Use the sync check for Bluetooth headphones.
+- **Camera analysis is a heuristic, not hand tracking.** Low-confidence observations are labeled uncertain.
+- **Desktop Chrome** is the target. Takes aren't stored after refresh. Strumming supports 4/4 with eighth-note subdivisions only.

@@ -3,7 +3,7 @@ import { PreviewMetronome } from './preview';
 import { PracticeSession, type TakeRecord } from './session';
 import { loadSettings, saveSettings } from './settings';
 
-export type View = 'practice' | 'sessions' | 'patterns' | 'settings';
+export type View = 'practice' | 'chords' | 'sessions' | 'patterns' | 'settings';
 
 const params = new URLSearchParams(location.search);
 export const harnessMode = params.has('harness');
@@ -76,13 +76,13 @@ export const preview = new PreviewMetronome(session.engine, () => app.settings);
 session.engine.extraOutputDelay = app.settings.outputDelayMs / 1000;
 
 /** Ask for the mic (and camera if enabled) if we don't have them yet. Returns true when the mic is usable. */
-export async function ensureConnected(): Promise<boolean> {
+export async function ensureConnected(withCamera = app.settings.camera): Promise<boolean> {
   if (session.connected) return true;
   if (app.connecting) return false;
   app.connecting = true;
   listeners.change();
   try {
-    await session.connect();
+    await session.connect(withCamera);
   } catch (e) {
     session.micError = `Couldn't start audio: ${(e as Error).message}`;
   }

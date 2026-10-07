@@ -1,3 +1,4 @@
+import { CHORD_BY_ID, MY_LIST } from '../core/chords';
 import { CLICK_PITCHES, type ClickPitch } from '../core/onsets';
 import { PRESETS, type Stroke } from '../core/patterns';
 import { MAX_BPM, MIN_BPM, clamp } from '../core/timing';
@@ -21,6 +22,19 @@ export interface Settings {
   outputDelayMs: number;
   /** Arrow colours: down/up. */
   arrowPalette: 'green-red' | 'amber-blue';
+  chords: ChordSettings;
+}
+
+export interface ChordSettings {
+  /** 'chosen' = the chords you picked; 'random' = a random handful from the whole library. */
+  source: 'chosen' | 'random';
+  chosen: string[];
+  randomCount: number;
+  order: 'shuffle' | 'in-order';
+  hideFingering: boolean;
+  autoAdvance: boolean;
+  /** Named chord sets you saved (e.g. for a song). */
+  sets: { name: string; ids: string[] }[];
 }
 
 export const BAR_CHOICES = [2, 4, 8, 12, 16];
@@ -40,6 +54,15 @@ const DEFAULTS: Settings = {
   mirror: true,
   arrowPalette: 'green-red',
   outputDelayMs: 0,
+  chords: {
+    source: 'chosen',
+    chosen: [...MY_LIST],
+    randomCount: 4,
+    order: 'shuffle',
+    hideFingering: false,
+    autoAdvance: true,
+    sets: [{ name: 'My list', ids: [...MY_LIST] }],
+  },
 };
 
 const KEY = 'strum-coach.settings.v1';
@@ -56,6 +79,15 @@ export function loadSettings(): Settings {
     if (!(s.clickPitch in CLICK_PITCHES)) s.clickPitch = DEFAULTS.clickPitch;
     s.outputDelayMs = clamp(Number(s.outputDelayMs) || 0, 0, 400);
     s.offsetMs = clamp(Number(s.offsetMs) || 0, -150, 250);
+    const ch = { ...structuredClone(DEFAULTS.chords), ...(s.chords ?? {}) };
+    const valid = (ids: unknown) => (Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && CHORD_BY_ID.has(x)) : []);
+    ch.chosen = valid(ch.chosen);
+    if (!ch.chosen.length) ch.chosen = [...MY_LIST];
+    ch.source = ch.source === 'random' ? 'random' : 'chosen';
+    ch.order = ch.order === 'in-order' ? 'in-order' : 'shuffle';
+    ch.randomCount = clamp(Math.round(Number(ch.randomCount) || 4), 2, 12);
+    ch.sets = Array.isArray(ch.sets) ? ch.sets.filter((x) => x && typeof x.name === 'string').map((x) => ({ name: x.name.slice(0, 40), ids: valid(x.ids) })) : [];
+    s.chords = ch;
     return s;
   } catch {
     return structuredClone(DEFAULTS);

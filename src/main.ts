@@ -1,6 +1,7 @@
 import './styles.css';
 import { app, applyTheme, harnessMode, onSessionChange, preview, session, setNavigator, type View } from './app/state';
 import { $, $$ } from './ui/dom';
+import { renderChords, stopChords, updateChordsLive } from './ui/chordsView';
 import { renderPatterns, updatePatternsLive } from './ui/patternsView';
 import { refreshPractice, renderPractice, updatePracticeLive } from './ui/practiceView';
 import { flagsOf, renderSessions, stopReplay, updateSessionsLive } from './ui/sessionsView';
@@ -8,7 +9,8 @@ import { renderSettings, updateSettingsLive } from './ui/settingsView';
 import { ICONS } from './ui/widgets';
 
 const NAV: { view: View; label: string }[] = [
-  { view: 'practice', label: 'Practice' },
+  { view: 'practice', label: 'Strumming' },
+  { view: 'chords', label: 'Chords' },
   { view: 'sessions', label: 'Sessions' },
   { view: 'patterns', label: 'Patterns' },
   { view: 'settings', label: 'Settings' },
@@ -33,10 +35,12 @@ function go(v: View) {
   if (app.inTake || app.calibrating) return;
   preview.reset();
   stopReplay();
+  stopChords();
   app.view = v;
   $$('.nav-btn').forEach((b) => (b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   updateTakeCount();
   if (v === 'practice') renderPractice(viewEl);
+  else if (v === 'chords') renderChords(viewEl);
   else if (v === 'sessions') renderSessions(viewEl);
   else if (v === 'patterns') renderPatterns(viewEl);
   else renderSettings(viewEl);
@@ -58,6 +62,7 @@ onSessionChange(() => {
 function frame() {
   try {
     if (app.view === 'practice') updatePracticeLive();
+    else if (app.view === 'chords') updateChordsLive();
     else if (app.view === 'patterns') updatePatternsLive();
     else if (app.view === 'sessions') updateSessionsLive();
     else if (app.view === 'settings') updateSettingsLive();

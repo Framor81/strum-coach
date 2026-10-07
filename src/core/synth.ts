@@ -36,14 +36,15 @@ const OPEN_E_MAJOR = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63];
  * A strum: six plucked strings offset by `spreadMs` each (low→high for down, high→low for up)
  * plus a short pick-noise burst. The attack (first string) is at sample 0.
  */
-export function synthStrum(sampleRate: number, opts: { direction?: 'down' | 'up'; spreadMs?: number; seconds?: number; seed?: number } = {}): Float32Array<ArrayBuffer> {
+/** `decay` closer to 1 = longer sustain (0.996 short, 0.9993 rings for several seconds). */
+export function synthStrum(sampleRate: number, opts: { direction?: 'down' | 'up'; spreadMs?: number; seconds?: number; seed?: number; decay?: number } = {}): Float32Array<ArrayBuffer> {
   const seconds = opts.seconds ?? 1.2;
   const spread = (opts.spreadMs ?? 4) / 1000;
   const rand = rng(opts.seed ?? 7);
   const out = new Float32Array(Math.round(seconds * sampleRate));
   const strings = opts.direction === 'up' ? [...OPEN_E_MAJOR].reverse().slice(0, 4) : OPEN_E_MAJOR;
   strings.forEach((f, i) => {
-    const s = pluck(f, sampleRate, seconds, rand);
+    const s = pluck(f, sampleRate, seconds, rand, opts.decay);
     const off = Math.round(i * spread * sampleRate);
     for (let k = 0; k + off < out.length; k++) out[k + off] += s[k] * 0.22;
   });
@@ -89,11 +90,14 @@ export function renderTake(opts: {
   noiseLevel?: number; // white-noise RMS (linear)
   clicks?: { time: number; freq: number; level: number }[];
   seed?: number;
+  /** String sustain (see synthStrum). */
+  decay?: number;
 }): Float32Array<ArrayBuffer> {
   const sr = opts.sampleRate;
   const out = new Float32Array(Math.round(opts.seconds * sr));
-  const down = synthStrum(sr, { direction: 'down', seed: 11 });
-  const up = synthStrum(sr, { direction: 'up', seed: 23 });
+  const ring = opts.decay ? 4 : 1.2;
+  const down = synthStrum(sr, { direction: 'down', seed: 11, decay: opts.decay, seconds: ring });
+  const up = synthStrum(sr, { direction: 'up', seed: 23, decay: opts.decay, seconds: ring });
   const add = (src: Float32Array, at: number, g: number) => {
     const off = Math.round(at * sr);
     for (let k = 0; k < src.length; k++) {
@@ -108,5 +112,37 @@ export function renderTake(opts: {
     const g = opts.noiseLevel * Math.sqrt(3); // uniform[-1,1] has RMS 1/√3
     for (let i = 0; i < out.length; i++) out[i] += rand() * g;
   }
+  return out;
+}
+
+/**
+ * A strummed chord from MIDI notes (low → high), for testing chord recognition.
+ * `detuneCents` shifts the whole guitar (out-of-tune instrument); `jitterCents` detunes strings
+ * individually; `levels` sets each string's loudness (0 = string not heard).
+ */
+export function synthChord(
+  sampleRate: number,
+  midi: number[],
+  opts: { seconds?: number; spreadMs?: number; seed?: number; detuneCents?: number; jitterCents?: number; levels?: number[]; direction?: 'down' | 'up'; decay?: number } = {},
+): Float32Array<ArrayBuffer> {
+  const seconds = opts.seconds ?? 1.5;
+  const spread = (opts.spreadMs ?? 6) / 1000;
+  const rand = rng(opts.seed ?? 5);
+  const out = new Float32Array(Math.round(seconds * sampleRate));
+  const order = opts.direction === 'up' ? [...midi.keys()].reverse() : [...midi.keys()];
+  order.forEach((idx, k) => {
+    const level = opts.levels?.[idx] ?? 0.8 + 0.2 * Math.abs(rand());
+    if (level <= 0) return;
+    const cents = (opts.detuneCents ?? 0) + (opts.jitterCents ?? 0) * rand();
+    const f = 440 * Math.pow(2, (midi[idx] - 69 + cents / 100) / 12);
+    // Karplus–Strong's averaging filter adds half a sample of delay; compensate so pitch is accurate.
+    const s = pluck(f * (1 + 0.5 / (sampleRate / f)), sampleRate, seconds, rand, opts.decay);
+    const off = Math.round(k * spread * sampleRate);
+    for (let i = 0; i + off < out.length; i++) out[i + off] += s[i] * 0.2 * level;
+  });
+  let peak = 0;
+  for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
+  const g = 0.5 / (peak || 1);
+  for (let i = 0; i < out.length; i++) out[i] *= g;
   return out;
 }

@@ -148,15 +148,27 @@ function percentile(values: ArrayLike<number>, p: number): number {
   return arr[idx];
 }
 
-/** Per-band noise floor: the 20th percentile of each band's level across frames. */
+/**
+ * Per-band noise floor from the quietest 10% of frames (by overall level), not a per-band
+ * percentile: during continuous strumming most frames contain ringing strings, and treating that
+ * ringing as "noise" would raise the floor until softer re-strums no longer register.
+ */
 function estimateNoiseProfile(spec: Float32Array, frames: number, K: number): Float32Array {
   const out = new Float32Array(K);
-  const step = Math.max(1, Math.floor(frames / 3000));
+  if (!frames) return out;
+  const energy: { n: number; e: number }[] = [];
+  for (let n = 0; n < frames; n++) {
+    let e = 0;
+    for (let j = 0; j < K; j++) e += spec[n * K + j];
+    energy.push({ n, e });
+  }
+  energy.sort((a, b) => a.e - b.e);
+  const quiet = energy.slice(0, Math.max(1, Math.floor(frames * 0.1)));
   const col: number[] = [];
   for (let j = 0; j < K; j++) {
     col.length = 0;
-    for (let n = 0; n < frames; n += step) col.push(spec[n * K + j]);
-    out[j] = percentile(col, 0.2);
+    for (const q of quiet) col.push(spec[q.n * K + j]);
+    out[j] = percentile(col, 0.5);
   }
   return out;
 }

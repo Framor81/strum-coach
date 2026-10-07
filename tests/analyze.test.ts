@@ -142,6 +142,18 @@ describe('end-to-end audio grading on synthetic takes', () => {
     expect(other.grade.score).toBe(100);
   });
 
+  it('hears every strum while strings keep ringing (soft upstrokes over sustain)', () => {
+    const sched = buildTakeSchedule({ startTime: 1.3, bpm: 100, bars: 4, strokes: PRESETS[0].strokes });
+    const strums = sched.slots.map((s) => ({ time: s.time + 0.04 - 1.0, direction: s.direction, level: s.direction === 'up' ? 0.3 : 1 }));
+    const samples = renderTake({ sampleRate: SR, seconds: sched.endTime - 1.0 + 0.6, strums, noiseLevel: 0.002, decay: 0.9995 });
+    const r = analyzeTake({ samples, sampleRate: SR, sampleStart: 1.0, schedule: sched, latency: 0.04, calibration: null, metronomeAudible: true, clickPitch: 'low', gapFraction: 0, motion: null });
+    expect(r.grade.counts.missed).toBe(0);
+    expect(r.grade.counts.onTime).toBe(32);
+    // Background comes from the pre-roll, not the ringing: strums sit far above it.
+    expect(r.noiseDb).toBeLessThan(-45);
+    expect(r.confidence.gradable).toBe(true);
+  });
+
   it('writes grounded notes about repeated late upbeats', () => {
     const r = analyzeTake(simulate({ bpm: 90, bars: 4, offsetsMs: (s) => (s.pos === 5 ? 110 : 0) }));
     const text = r.notes.map((n) => n.text).join('\n');

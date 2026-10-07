@@ -2,7 +2,7 @@ import { assessConfidence, type Confidence } from './confidence';
 import { completedSlots, gradeTake, type Attack, type GradeResult } from './grade';
 import { analyzeMotion, cameraNotes, type CameraFindings, type MotionAnalysis, type MotionSample } from './motion';
 import { audioNotes, type Note } from './notes';
-import { clickExcludeHz, detectOnsets, rmsDb, signalStats, type ClickPitch, type SignalStats } from './onsets';
+import { clickExcludeHz, detectOnsets, measureNoiseProfile, rmsDb, signalStats, type ClickPitch, type SignalStats } from './onsets';
 import type { Slot, TakeSchedule } from './timing';
 
 export interface CalibrationProfile {
@@ -53,10 +53,15 @@ export function analyzeTake(input: TakeInput): TakeAnalysis {
   const completedBars = new Set(gradedSlots.map((s) => s.bar)).size;
 
   const useCal = input.calibration && input.calibration.sampleRate === sr && input.calibration.clickPitch === input.clickPitch ? input.calibration : null;
+  // Background noise must come from moments when you aren't playing: the calibration, or else the
+  // pre-roll and count-in. Never from the take itself, where it would be the ringing guitar.
+  const excludeHz = clickExcludeHz(input.clickPitch);
+  const preRollEnd = Math.floor((schedule.startTime + latency - dur / 2 - sampleStart) * sr);
+  const preRollProfile = !useCal && preRollEnd > 0.4 * sr ? measureNoiseProfile(samples.subarray(0, preRollEnd), { sampleRate: sr, excludeHz }) : undefined;
   const det = detectOnsets(samples, {
     sampleRate: sr,
-    excludeHz: clickExcludeHz(input.clickPitch),
-    noiseProfile: useCal?.noiseProfile,
+    excludeHz,
+    noiseProfile: useCal?.noiseProfile ?? preRollProfile,
     minIoi: Math.min(0.08, 0.45 * dur),
   });
   const attacks: Attack[] = det.onsets.map((o) => ({ time: sampleStart + o.time, strength: o.strength, levelDb: o.levelDb }));

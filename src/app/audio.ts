@@ -79,7 +79,10 @@ export class AudioEngine {
       this.recorderNode.port.onmessage = (e) => {
         const m = e.data;
         if (m.type === 'level') this.level = m.peak;
-        else if (m.type === 'chunk') this.chunks.push({ frame: m.frame, data: m.data });
+        else if (m.type === 'chunk') {
+          if (this.streamCb) this.streamCb(m.data);
+          else this.chunks.push({ frame: m.frame, data: m.data });
+        }
         else if (m.type === 'stopped') this.stopResolve?.();
       };
     }
@@ -178,6 +181,20 @@ export class AudioEngine {
     for (let i = 0; i < 5; i++) xs.push(this.ctx.currentTime - this.audibleNow());
     xs.sort((a, b) => a - b);
     return Math.min(0.6, Math.max(0, xs[xs.length >> 1]));
+  }
+
+  private streamCb: ((data: Float32Array) => void) | null = null;
+
+  /** Continuous capture: every chunk goes to `cb` and nothing is kept (used by chord practice). */
+  startStream(cb: (data: Float32Array) => void): void {
+    this.streamCb = cb;
+    this.recorderNode!.port.postMessage('start');
+  }
+
+  stopStream(): void {
+    if (!this.streamCb) return;
+    this.recorderNode?.port.postMessage('stop');
+    this.streamCb = null;
   }
 
   startRecording(): void {
