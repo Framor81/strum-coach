@@ -1,5 +1,5 @@
 import { PRESETS, describePattern, findPreset } from '../core/patterns';
-import { app, go, preview, save, session } from '../app/state';
+import { app, go, preview, save, session, visualNow } from '../app/state';
 import { $, $$, esc } from './dom';
 import { legendHtml, patternStripHtml, setStripPosition } from './patternStrip';
 import { applyFlash } from './practiceView';
@@ -74,7 +74,7 @@ function drawEditor() {
 export function updatePatternsLive(): void {
   const strip = $('#pt-strip');
   if (!strip || !session.engine.ready) return;
-  const cur = preview.current();
+  const cur = preview.current(visualNow());
   const status = $('#pt-status');
   if (!cur) {
     setStripPosition(strip, -1);
@@ -82,7 +82,7 @@ export function updatePatternsLive(): void {
     if (status) status.textContent = preview.state === 'paused' ? 'Paused' : '';
     return;
   }
-  const now = session.engine.audibleNow();
+  const now = visualNow();
   if (cur.kind === 'countin') {
     setStripPosition(strip, -1);
     if (status) status.textContent = `Count-in ${4 - cur.pos}`;

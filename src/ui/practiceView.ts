@@ -2,7 +2,7 @@ import { PRESETS, describePattern, findPreset, positionName } from '../core/patt
 import { MAX_BPM, MIN_BPM, clamp, lastAtOrBefore } from '../core/timing';
 import type { TakeRecord } from '../app/session';
 import { BAR_CHOICES } from '../app/settings';
-import { addTake, app, ensureConnected, go, latestTake, notify, preview, save, session } from '../app/state';
+import { addTake, app, ensureConnected, go, latestTake, notify, preview, save, session, visualNow } from '../app/state';
 import { $, $$, esc } from './dom';
 import { legendHtml, patternStripHtml, setStripPosition } from './patternStrip';
 import { flagsOf, disposeTake } from './sessionsView';
@@ -553,7 +553,7 @@ export function updatePracticeLive(): void {
   const strip = $('#pr-strip');
   const prog = $('#pr-progress');
   if (!stage) return;
-  const now = eng.audibleNow();
+  const now = visualNow();
 
   if (ph.kind === 'calibrating') {
     setStripPosition(strip, -1);
@@ -606,7 +606,7 @@ export function updatePracticeLive(): void {
   }
 
   // Preview metronome (no recording).
-  const cur = preview.current();
+  const cur = preview.current(visualNow());
   if (!cur) {
     if (preview.state === 'running') setText('#pr-bar', 'Starting…');
     return;

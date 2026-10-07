@@ -145,20 +145,27 @@ export class AudioEngine {
     src.start(Math.max(this.ctx.currentTime, time - CLICK_PEAK_S));
   }
 
+  /**
+   * Output delay the browser doesn't know about (e.g. Bluetooth headphones), set by the user's
+   * sync check. Applied everywhere the "audible" clock is used: visuals, grading, camera mapping.
+   */
+  extraOutputDelay = 0;
+
   /** The AudioContext time currently coming out of the speakers. */
   audibleNow(): number {
-    const ts = this.ctx.getOutputTimestamp?.();
-    if (ts && ts.contextTime && ts.performanceTime) {
-      return ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
-    }
-    return this.ctx.currentTime - this.reportedOutputLatency();
+    return this.perfToAudible(performance.now());
   }
 
-  /** Map a performance.now() timestamp to the audible AudioContext time. */
+  /**
+   * Map a performance.now() timestamp to the audible AudioContext time. Uses the more conservative
+   * (later-sounding) of getOutputTimestamp() and the reported output latency, since browsers
+   * under-report one or the other on some devices.
+   */
   perfToAudible(perfMs: number): number {
+    const fromReported = this.ctx.currentTime - this.reportedOutputLatency() - (performance.now() - perfMs) / 1000;
     const ts = this.ctx.getOutputTimestamp?.();
-    if (ts && ts.contextTime && ts.performanceTime) return ts.contextTime + (perfMs - ts.performanceTime) / 1000;
-    return this.ctx.currentTime - this.reportedOutputLatency() - (performance.now() - perfMs) / 1000;
+    const fromStamp = ts && ts.contextTime && ts.performanceTime ? ts.contextTime + (perfMs - ts.performanceTime) / 1000 : fromReported;
+    return Math.min(fromStamp, fromReported) - this.extraOutputDelay;
   }
 
   reportedOutputLatency(): number {
@@ -168,13 +175,9 @@ export class AudioEngine {
   /** Measured scheduling-to-speaker delay (median of a few samples), falling back to reported values. */
   outputLag(): number {
     const xs: number[] = [];
-    for (let i = 0; i < 5; i++) {
-      const ts = this.ctx.getOutputTimestamp?.();
-      if (ts && ts.contextTime && ts.performanceTime) xs.push(this.ctx.currentTime - (ts.contextTime + (performance.now() - ts.performanceTime) / 1000));
-    }
+    for (let i = 0; i < 5; i++) xs.push(this.ctx.currentTime - this.audibleNow());
     xs.sort((a, b) => a - b);
-    const v = xs.length ? xs[xs.length >> 1] : this.reportedOutputLatency();
-    return Math.min(0.5, Math.max(0, v));
+    return Math.min(0.6, Math.max(0, xs[xs.length >> 1]));
   }
 
   startRecording(): void {

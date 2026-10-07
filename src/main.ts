@@ -4,7 +4,7 @@ import { $, $$ } from './ui/dom';
 import { renderPatterns, updatePatternsLive } from './ui/patternsView';
 import { refreshPractice, renderPractice, updatePracticeLive } from './ui/practiceView';
 import { flagsOf, renderSessions, stopReplay, updateSessionsLive } from './ui/sessionsView';
-import { renderSettings } from './ui/settingsView';
+import { renderSettings, updateSettingsLive } from './ui/settingsView';
 import { ICONS } from './ui/widgets';
 
 const NAV: { view: View; label: string }[] = [
@@ -31,7 +31,7 @@ $$('.nav-btn').forEach((b) => b.addEventListener('click', () => go(b.dataset.vie
 
 function go(v: View) {
   if (app.inTake || app.calibrating) return;
-  if (v !== 'practice' && v !== 'patterns') preview.reset();
+  preview.reset();
   stopReplay();
   app.view = v;
   $$('.nav-btn').forEach((b) => (b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
@@ -60,6 +60,7 @@ function frame() {
     if (app.view === 'practice') updatePracticeLive();
     else if (app.view === 'patterns') updatePatternsLive();
     else if (app.view === 'sessions') updateSessionsLive();
+    else if (app.view === 'settings') updateSettingsLive();
   } catch (e) {
     console.error(e);
   }
@@ -71,4 +72,4 @@ go('practice');
 requestAnimationFrame(frame);
 
 // Exposed for automated verification in the dev harness only.
-if (harnessMode) (window as unknown as { __strum: unknown }).__strum = { app, session, flagsOf };
+if (harnessMode) (window as unknown as { __strum: unknown }).__strum = { app, session, preview, flagsOf };

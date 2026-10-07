@@ -17,6 +17,8 @@ export interface Settings {
   offsetMs: number;
   zone: Zone;
   mirror: boolean;
+  /** Extra audio output delay the browser doesn't report (ms), from the sync check. */
+  outputDelayMs: number;
   /** Arrow colours: down/up. */
   arrowPalette: 'green-red' | 'amber-blue';
 }
@@ -37,6 +39,7 @@ const DEFAULTS: Settings = {
   zone: { x: 0.3, y: 0.2, w: 0.4, h: 0.6 },
   mirror: true,
   arrowPalette: 'green-red',
+  outputDelayMs: 0,
 };
 
 const KEY = 'strum-coach.settings.v1';
@@ -51,6 +54,7 @@ export function loadSettings(): Settings {
     if (!Array.isArray(s.strokes) || s.strokes.length !== 8 || s.strokes.some((x) => x !== 'strum' && x !== 'ghost')) s.strokes = [...DEFAULTS.strokes];
     if (s.arrowPalette !== 'green-red' && s.arrowPalette !== 'amber-blue') s.arrowPalette = DEFAULTS.arrowPalette;
     if (!(s.clickPitch in CLICK_PITCHES)) s.clickPitch = DEFAULTS.clickPitch;
+    s.outputDelayMs = clamp(Number(s.outputDelayMs) || 0, 0, 400);
     s.offsetMs = clamp(Number(s.offsetMs) || 0, -150, 250);
     return s;
   } catch {

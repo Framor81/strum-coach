@@ -57,10 +57,9 @@ export class PreviewMetronome {
     if (this.events.length > 64) this.events.splice(0, this.events.length - 64);
   }
 
-  /** The event currently audible (for highlighting), or null. */
-  current(): GuideEvent | null {
+  /** The event to show at visual time `now` (defaults to the audible clock), or null. */
+  current(now = this.engine.audibleNow()): GuideEvent | null {
     if (this.state !== 'running') return null;
-    const now = this.engine.audibleNow();
     let cur: GuideEvent | null = null;
     for (const e of this.events) if (e.time <= now) cur = e;
     return cur;

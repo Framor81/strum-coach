@@ -35,6 +35,16 @@ export function latestTake(): TakeRecord | null {
 export function save(): void {
   saveSettings(app.settings);
   applyTheme();
+  session.engine.extraOutputDelay = app.settings.outputDelayMs / 1000;
+}
+
+/**
+ * A frame computed now reaches the screen roughly one to two refreshes later, so visuals are
+ * drawn for slightly ahead of the audible clock to land together with the beep.
+ */
+export const DISPLAY_LEAD_S = 0.025;
+export function visualNow(): number {
+  return session.engine.audibleNow() + DISPLAY_LEAD_S;
 }
 
 /** Arrow palette is a document-level class so every strip picks it up. */
@@ -63,6 +73,7 @@ export const session = new PracticeSession(
   () => listeners.change(),
 );
 export const preview = new PreviewMetronome(session.engine, () => app.settings);
+session.engine.extraOutputDelay = app.settings.outputDelayMs / 1000;
 
 /** Ask for the mic (and camera if enabled) if we don't have them yet. Returns true when the mic is usable. */
 export async function ensureConnected(): Promise<boolean> {

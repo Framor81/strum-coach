@@ -29,7 +29,7 @@ The app has four pages in a left sidebar:
 - **Practice** (one calm screen). Pick the pattern, tempo and length in the control bar. The main card shows the bar counter, progress, beat dots and the arrow strip: down strokes green, up strokes red (or amber/blue in Settings), ghost strokes as dashed outline arrows, and the current stroke highlighted. Press **Start take**: the first time, the app asks for the mic (and camera) and runs a ~10 s calibration. Then there's a giant 4 → 1 count-in and the take. **Preview** plays the guide without recording (pause/resume/reset, live tempo changes). The Camera and Microphone cards show the framing box ("Hand visible"), a level meter and signal status. After a take, the **Last take** card shows the score, timing, missed and extra counts, a per-position timing chart, the top feedback and an evidence thumbnail.
 - **Sessions:** the full review for each take in this tab (up to 10): evidence grid, flagged events, segment replay with an overlaid timeline, audio findings vs camera observations, scoring breakdown, download and delete.
 - **Patterns:** presets plus an editor (click a position to toggle strum/ghost), with an explanation and preview.
-- **Settings:** click sound, pitch, volume and "&" click; visual flash; arrow colours; camera and mirror; calibration and latency adjustment.
+- **Settings:** click sound, pitch, volume and "&" click; visual flash; arrow colours; camera and mirror; calibration and latency adjustment; a **beep/flash sync check** for output delay the browser doesn't report (e.g. Bluetooth headphones), which also feeds grading.
 
 **Persistence:** a take lives only in the tab's memory. Refreshing, closing the tab, deleting, or recording a new take discards it. Settings (tempo, pattern, options, zone) are saved in `localStorage`.
 
@@ -41,7 +41,7 @@ The project folder was empty, so I picked the lightest setup that keeps the sign
 
 | Concern | Approach |
 |---|---|
-| Timing source | Everything runs on the `AudioContext` clock. A take's clicks are all scheduled up front, sample-accurately. Visuals use `getOutputTimestamp()` so the highlight and flash match what you *hear*, not what's queued. |
+| Timing source | Everything runs on the `AudioContext` clock. A take's clicks are all scheduled up front, sample-accurately. Visuals follow the *audible* clock: the later of `getOutputTimestamp()` and the reported output latency, plus any extra delay you set in the sync check, drawn ~25 ms ahead to cover display latency. Highlights switch on instantly (no fade-in), so they land with the beep. |
 | Recording | An `AudioWorklet` captures raw mono PCM stamped with `currentFrame`, so recorded audio and the schedule share one clock. Browser echo cancellation, noise suppression and AGC are disabled. |
 | Latency | Expected strum time = scheduled click + speaker output delay (measured from `getOutputTimestamp`) + mic input delay (reported by the track, else an assumed 10 ms) + optional manual adjustment. Calibration reports your median test-strum offset and can add it to the adjustment. |
 | Click rejection | Clicks are sine tones with a Gaussian envelope, so they stay spectrally narrow. You pick the pitch: Low 880/659 Hz (default), Medium 1319/988 Hz, or High 2093/1568 Hz. The detector ignores ±350 Hz around the chosen tones and their 2nd harmonics. All three pitches are tested for click rejection and strum sensitivity. |

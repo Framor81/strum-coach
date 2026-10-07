@@ -1,7 +1,7 @@
 import { CLICK_PITCHES, type ClickPitch } from '../core/onsets';
 import { clamp } from '../core/timing';
 import { SCENARIOS } from '../dev/harness';
-import { app, ensureConnected, harnessMode, save, session } from '../app/state';
+import { app, ensureConnected, harnessMode, preview, save, session, visualNow } from '../app/state';
 import { $, $$, esc, ms } from './dom';
 import { switchHtml } from './widgets';
 
@@ -75,6 +75,22 @@ export function renderSettings(root: HTMLElement): void {
     </section>
 
     <section class="card">
+      <div class="card-head"><h2>Beep / flash sync</h2></div>
+      <div class="row" style="gap:18px;align-items:center">
+        <div class="sync-dot" id="sync-dot" aria-hidden="true"></div>
+        <div class="stack" style="flex:1;min-width:200px">
+          <p class="ink2 small" style="margin:0">Start the test, then watch the dot and listen. If the flash comes <b>before</b> the beep, slide right until they land together. Bluetooth headphones usually need 100–250 ms. Wired headphones and built-in speakers usually need 0.</p>
+          <div class="row"><button class="btn small" id="sync-test">▶ Test sync</button><span class="muted small" id="sync-note">${s.clickSound ? '' : 'Turn Click sound on to hear the beep.'}</span></div>
+        </div>
+      </div>
+      ${row(
+        `Extra audio delay <span class="ink2" id="st-delay-val">${s.outputDelayMs} ms</span>`,
+        'Also used when grading, because you strum to the beep you hear.',
+        `<input type="range" id="st-delay" min="0" max="400" step="5" value="${s.outputDelayMs}" style="max-width:200px"/>`,
+      )}
+    </section>
+
+    <section class="card">
       <div class="card-head"><h2>Privacy</h2></div>
       <p class="ink2">Everything runs in this browser tab. Audio and video are never uploaded. Takes are kept in memory only and disappear when you refresh or close the tab. Download a take from Sessions to keep it.</p>
       ${
@@ -143,8 +159,28 @@ export function renderSettings(root: HTMLElement): void {
     app.calibrating = false;
     renderSettings(root);
   });
+  $('#sync-test').addEventListener('click', async () => {
+    if (preview.state === 'running') preview.reset();
+    else await preview.start();
+    $('#sync-test').textContent = preview.state === 'running' ? '■ Stop test' : '▶ Test sync';
+  });
+  $('#st-delay').addEventListener('input', (e) => {
+    s.outputDelayMs = Number((e.target as HTMLInputElement).value);
+    $('#st-delay-val').textContent = `${s.outputDelayMs} ms`;
+    save();
+  });
   $('#st-scenario')?.addEventListener('change', (e) => {
     app.scenarioId = (e.target as HTMLSelectElement).value;
     if (session.connected) session.disconnect();
   });
+}
+
+/** Light the sync dot on every click while the sync test runs. */
+export function updateSettingsLive(): void {
+  const dot = $('#sync-dot');
+  if (!dot || !session.engine.ready) return;
+  const now = visualNow();
+  const cur = preview.current(now);
+  const beat = !!cur && (cur.kind === 'countin' || cur.pos % 2 === 0) && now - cur.time < 0.1;
+  dot.classList.toggle('on', beat);
 }
