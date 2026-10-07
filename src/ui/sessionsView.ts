@@ -233,6 +233,7 @@ export function renderSessions(root: HTMLElement) {
       <div class="row">
         <button class="btn primary" id="again">← Back to practice</button>
         <button class="btn" id="dl-audio">Download audio (.wav)</button>
+        <button class="btn" id="dl-debug" title="Audio plus everything the app measured and decided, so a misgraded take can be analysed">Save for debugging (.wav + .json)</button>
         ${t.video ? '<button class="btn" id="dl-video">Download video (.webm)</button>' : ''}
         <button class="btn danger" id="del">Delete take</button>
       </div>
@@ -260,6 +261,11 @@ export function renderSessions(root: HTMLElement) {
   $('#again').addEventListener('click', () => go('practice'));
   $('#dl-audio').addEventListener('click', () => download(encodeWav(t.recording.samples, t.recording.sampleRate), `strum-take-${t.id}.wav`));
   $('#dl-video')?.addEventListener('click', () => download(t.video!.blob, `strum-take-${t.id}.webm`));
+  $('#dl-debug').addEventListener('click', () => {
+    const stamp = t.createdAt.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    download(encodeWav(t.recording.samples, t.recording.sampleRate), `strum-debug-${stamp}.wav`);
+    setTimeout(() => download(new Blob([JSON.stringify(diagnostics(t), null, 1)], { type: 'application/json' }), `strum-debug-${stamp}.json`), 300);
+  });
   $('#del').addEventListener('click', () => {
     if (!confirm('Delete this take? The recording is removed from memory and cannot be recovered.')) return;
     stopReplay();
@@ -453,3 +459,43 @@ export function disposeTake(t: TakeRecord) {
   if (replay.bufferFor === t.id) replay.buffer = null;
 }
 
+
+/**
+ * Everything needed to re-run and audit the analysis offline: the timeline, latency, calibration,
+ * every detected attack and every grading decision. Times are seconds on the take timeline; the WAV
+ * starts at recording.startTime.
+ */
+function diagnostics(t: TakeRecord) {
+  const a = t.analysis;
+  return {
+    kind: 'strum-coach-take',
+    version: 1,
+    createdAt: t.createdAt.toISOString(),
+    userAgent: navigator.userAgent,
+    bpm: t.bpm,
+    bars: t.bars,
+    strokes: t.strokes,
+    clickSound: t.clickSound,
+    clickPitch: t.clickPitch,
+    latency: t.latency,
+    recording: { sampleRate: t.recording.sampleRate, startTime: t.recording.startTime, seconds: t.recording.samples.length / t.recording.sampleRate, gapFraction: t.recording.gapFraction },
+    calibration: t.calibrationSummary,
+    schedule: {
+      countIn: t.schedule.countIn.map((c) => c.time),
+      slots: t.schedule.slots.map((s) => ({ i: s.index, bar: s.bar, pos: s.pos, time: s.time, dur: s.dur, stroke: s.stroke })),
+    },
+    signal: a.signal,
+    noiseDb: a.noiseDb,
+    confidence: a.confidence,
+    attacks: a.attacks,
+    grade: {
+      score: a.grade.score,
+      counts: a.grade.counts,
+      ignored: a.grade.ignored,
+      slots: a.grade.slots.map((r) => ({ i: r.slot.index, stroke: r.slot.stroke, expected: r.expected, outcome: r.outcome, attack: r.attack?.time ?? null, offsetMs: r.offsetMs ?? null })),
+      extras: a.grade.extras.map((e) => ({ i: e.slot.index, kind: e.kind, attack: e.attack.time, offsetMs: e.offsetMs })),
+    },
+    interrupted: t.interrupted,
+    harness: t.harness,
+  };
+}

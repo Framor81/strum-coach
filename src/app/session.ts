@@ -46,6 +46,8 @@ export interface TakeRecord {
   interrupted: string | null;
   cameraNote: string | null;
   harness: string | null;
+  /** Calibration in effect for this take (for diagnostics). */
+  calibrationSummary: { noiseDb: number; snrDb: number | null; strumsDetected: number; medianOffsetMs: number | null; clickBleed: boolean; ok: boolean } | null;
 }
 
 export type TakePhase = { kind: 'idle' } | { kind: 'take'; schedule: TakeSchedule; latency: number } | { kind: 'calibrating'; step: 'quiet' | 'strums'; beats: number[]; strumFrom: number };
@@ -346,6 +348,16 @@ export class PracticeSession {
       analysis,
       interrupted,
       cameraNote: this.cameraEndedAt !== null ? 'The camera stopped during the take, so video and camera observations cover only part of it.' : null,
+      calibrationSummary: this.calibration
+        ? {
+            noiseDb: this.calibration.noiseDb,
+            snrDb: this.calibration.snrDb,
+            strumsDetected: this.calibration.strumsDetected,
+            medianOffsetMs: this.calibration.medianOffsetMs,
+            clickBleed: this.calibration.clickBleed,
+            ok: this.calibration.ok,
+          }
+        : null,
       harness: this.rig ? this.rig.scenario.label : null,
     };
   }
