@@ -16,6 +16,9 @@ export interface Flag {
   detected: number | null;
   offsetMs: number | null;
   time: number;
+  /** Missed strums: where the closest strum landed (ms from the beat) and which position it was counted at. */
+  nearestMs: number | null;
+  countedAt: string | null;
 }
 
 export function flagsOf(t: TakeRecord): Flag[] {
@@ -23,19 +26,36 @@ export function flagsOf(t: TakeRecord): Flag[] {
   const out: Flag[] = [];
   for (const r of g.slots) {
     if (r.outcome === 'early' || r.outcome === 'late' || r.outcome === 'missed' || r.outcome === 'ghost-hit') {
-      out.push({ id: `s${r.slot.index}`, kind: r.outcome, slot: r.slot, expected: r.expected, detected: r.attack?.time ?? null, offsetMs: r.offsetMs ?? null, time: r.attack?.time ?? r.expected });
+      const counted = r.nearest?.countedAt != null ? t.schedule.slots[r.nearest.countedAt] : null;
+      out.push({
+        id: `s${r.slot.index}`,
+        kind: r.outcome,
+        slot: r.slot,
+        expected: r.expected,
+        detected: r.attack?.time ?? null,
+        offsetMs: r.offsetMs ?? null,
+        time: r.attack?.time ?? r.expected,
+        nearestMs: r.nearest?.offsetMs ?? null,
+        countedAt: counted ? `“${positionName(counted.pos)}”${counted.bar !== r.slot.bar ? ` of bar ${counted.bar + 1}` : ''}` : null,
+      });
     }
   }
   g.extras.forEach((e, i) => {
     if (e.kind === 'double') {
       const exp = e.slot.time + t.latency.total;
-      out.push({ id: `d${i}`, kind: 'double', slot: e.slot, expected: exp, detected: e.attack.time, offsetMs: e.offsetMs, time: e.attack.time });
+      out.push({ id: `d${i}`, kind: 'double', slot: e.slot, expected: exp, detected: e.attack.time, offsetMs: e.offsetMs, time: e.attack.time, nearestMs: null, countedAt: null });
     }
   });
   return out.sort((a, b) => a.time - b.time);
 }
 
 const KIND_LABEL: Record<Flag['kind'], string> = { early: 'Early', late: 'Late', missed: 'Missed', 'ghost-hit': 'Ghost hit', double: 'Double' };
+
+/** Tag text: a miss with a nearby strum is really "way early/late", so say that. */
+function flagTag(f: Flag): string {
+  if (f.kind === 'missed' && f.nearestMs !== null) return f.nearestMs > 0 ? 'Way late' : 'Way early';
+  return KIND_LABEL[f.kind];
+}
 
 function describeFlag(f: Flag): string {
   const where = `Bar ${f.slot.bar + 1}, “${positionName(f.slot.pos)}” (${f.slot.direction}stroke position)`;
@@ -44,7 +64,9 @@ function describeFlag(f: Flag): string {
     case 'late':
       return `${where}: strum expected; attack detected ${ms(f.offsetMs)} (${f.kind}).`;
     case 'missed':
-      return `${where}: strum expected; no attack detected within ±${Math.round((f.slot.dur / 2) * 1000)} ms.`;
+      return f.nearestMs !== null
+        ? `${where}: nothing landed within ±${Math.round((f.slot.dur / 2) * 1000)} ms of this beat. Your closest strum was ${Math.abs(Math.round(f.nearestMs))} ms ${f.nearestMs > 0 ? 'late' : 'early'}${f.countedAt ? `, so it was counted at ${f.countedAt} instead` : ''}.`
+        : `${where}: strum expected; no strum detected within an eighth note of it.`;
     case 'ghost-hit':
       return `${where}: ghost stroke (should be silent), but an attack was detected ${ms(f.offsetMs)} from it.`;
     case 'double':
@@ -139,18 +161,25 @@ export function renderSessions(root: HTMLElement) {
                 .map((r) => {
                   const flagged = r.outcome !== 'on-time' && r.outcome !== 'ghost-ok';
                   const sym = { 'on-time': '✓', early: 'E', late: 'L', missed: '✕', 'ghost-hit': '!', 'ghost-ok': '·' }[r.outcome];
-                  const title = `${positionName(r.slot.pos)} ${r.slot.stroke}: ${r.outcome}${r.offsetMs !== undefined ? ` (${ms(r.offsetMs)})` : ''}`;
-                  return `<button class="c ${r.outcome}" data-flag="s${r.slot.index}" ${flagged || r.attack ? '' : 'disabled'} title="${esc(title)}" aria-label="${esc(title)}">${sym}</button>`;
+                  // Show how far off the beat it was: the strum's own offset, or for a miss, the closest strum's.
+                  const off = r.outcome === 'missed' ? r.nearest?.offsetMs : r.outcome !== 'on-time' && r.outcome !== 'ghost-ok' ? r.offsetMs : undefined;
+                  const sub = off !== undefined ? `<small>${off > 0 ? '+' : '−'}${Math.abs(Math.round(off))}</small>` : '';
+                  const title =
+                    r.outcome === 'missed'
+                      ? `${positionName(r.slot.pos)} strum missed${r.nearest ? `. Closest strum was ${Math.abs(Math.round(r.nearest.offsetMs))} ms ${r.nearest.offsetMs > 0 ? 'late' : 'early'}` : ''}`
+                      : `${positionName(r.slot.pos)} ${r.slot.stroke}: ${r.outcome}${r.offsetMs !== undefined ? ` (${ms(r.offsetMs)})` : ''}`;
+                  return `<button class="c ${r.outcome}${sub ? ' has-ms' : ''}" data-flag="s${r.slot.index}" ${flagged || r.attack ? '' : 'disabled'} title="${esc(title)}" aria-label="${esc(title)}">${sym}${sub}</button>`;
                 })
                 .join('');
               return `<div class="bl">Bar ${b + 1}</div>${cells}`;
             }).join('')}
           </div>
           <div class="legend small"><span>✓ on time</span><span style="color:var(--early)">E early</span><span style="color:var(--late)">L late</span><span style="color:var(--miss)">✕ missed</span><span style="color:var(--ghosthit)">! hit on a ghost</span><span>· silent ghost (correct)</span></div>
+          <p class="small muted" style="margin:4px 0 0">Numbers are milliseconds off the beat (− early, + late). Under a ✕, the number is where your closest strum landed: you played it, just too far off to count.</p>
           <h3>Flagged events (${flags.length})</h3>
           ${
             flags.length
-              ? `<ul class="flags">${flags.map((f) => `<li><button data-flag="${f.id}"><span class="tag ${f.kind}">${KIND_LABEL[f.kind]}</span><span>${esc(describeFlag(f))}</span></button></li>`).join('')}</ul>`
+              ? `<ul class="flags">${flags.map((f) => `<li><button data-flag="${f.id}"><span class="tag ${f.kind}">${flagTag(f)}</span><span>${esc(describeFlag(f))}</span></button></li>`).join('')}</ul>`
               : '<p class="ink2">Nothing flagged. Every expected strum was on time and every ghost stroke was silent.</p>'
           }`
             : '<p class="ink2">No per-stroke results are shown because detection was unreliable.</p>'
@@ -304,7 +333,7 @@ export function renderSessions(root: HTMLElement) {
     setWindowAround(chosen.time);
     highlightSelection();
     const cap = $('#rv-caption');
-    if (cap) cap.innerHTML = `<b>${KIND_LABEL[chosen.kind]}:</b> ${esc(describeFlag(chosen))}`;
+    if (cap) cap.innerHTML = `<b>${flagTag(chosen)}:</b> ${esc(describeFlag(chosen))}`;
   } else setWindowAround(start + 1);
   drawReview();
 }
@@ -330,7 +359,7 @@ function selectFlag(id: string) {
     app.selected = id;
     setWindowAround(f.time);
     const cap = $('#rv-caption');
-    if (cap) cap.innerHTML = `<b>${KIND_LABEL[f.kind]}:</b> ${esc(describeFlag(f))}`;
+    if (cap) cap.innerHTML = `<b>${flagTag(f)}:</b> ${esc(describeFlag(f))}`;
   }
   highlightSelection();
   playSegment();

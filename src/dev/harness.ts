@@ -36,6 +36,7 @@ export const SCENARIOS: Scenario[] = [
     doubleAfterMs: (s) => (s.bar === 1 && s.pos === 0 ? 110 : null),
   },
   { id: 'late-ups', label: 'Every "&" late by ~90 ms', offsetMs: (s) => (s.pos % 2 ? 90 : 0) },
+  { id: 'way-off', label: '"2&" played so late it lands on the next beat; "4" slightly early', offsetMs: (s) => (s.pos === 3 ? s.dur * 1000 * 0.6 : s.pos === 6 ? -60 : 0) },
   { id: 'ghost-stall', label: 'On time, but hand stops on ghost strokes', freezeOnGhost: true },
   { id: 'bleed', label: 'Loud metronome bleed into the mic', bleed: 0.5 },
   { id: 'silent', label: 'Silent (nothing played)', offsetMs: () => null },

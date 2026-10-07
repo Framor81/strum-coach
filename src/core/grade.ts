@@ -19,6 +19,12 @@ export interface SlotResult {
   /** Matched attack (audible slots) or first unexpected attack (ghost slots). */
   attack?: Attack;
   offsetMs?: number;
+  /**
+   * Missed strums only: the closest attack within one eighth note, if any. It was counted
+   * elsewhere (as an early/late strum at a neighbouring position, or as an extra), but it tells
+   * you whether you played this stroke too early or too late rather than not at all.
+   */
+  nearest?: { offsetMs: number; countedAt: number | null };
 }
 
 export type ExtraKind = 'ghost-hit' | 'double';
@@ -155,6 +161,20 @@ export function gradeTake(slots: Slot[], attacks: Attack[], opts: { latency: num
     }
   });
   counts.extras = extras.length;
+
+  // For each miss, look for the closest attack within a full eighth note (it went to a neighbour).
+  const owner = new Map<Attack, number>();
+  results.forEach((r) => r.attack && owner.set(r.attack, r.slot.index));
+  for (const e of extras) owner.set(e.attack, e.slot.index);
+  for (const r of results) {
+    if (r.outcome !== 'missed') continue;
+    let best: Attack | null = null;
+    for (const a of sorted) {
+      const d = Math.abs(a.time - r.expected);
+      if (d <= r.slot.dur && (!best || d < Math.abs(best.time - r.expected))) best = a;
+    }
+    if (best) r.nearest = { offsetMs: (best.time - r.expected) * 1000, countedAt: owner.get(best) ?? null };
+  }
 
   const points = counts.onTime * SCORE_RULES.onTime + (counts.early + counts.late) * SCORE_RULES.earlyLate;
   const penalty = counts.extras * SCORE_RULES.extraPenalty;

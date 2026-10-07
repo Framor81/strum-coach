@@ -93,3 +93,19 @@ describe('gradeTake with controlled attacks', () => {
     expect(completedSlots(s, s[15].time + LAT + 0.2, LAT)).toHaveLength(16);
   });
 });
+
+describe('missed strums', () => {
+  const sched = buildTakeSchedule({ startTime: 0, bpm: 100, bars: 1, strokes: folk });
+  const s = sched.slots;
+  it('report where the closest attack landed when a strum was played far off its beat', () => {
+    // "2&" played 160 ms late lands nearer the ghost on "3": a miss plus a ghost hit.
+    const g = gradeTake(s, [{ time: s[3].time + LAT + 0.16, strength: 5 }], { latency: LAT });
+    expect(g.slots[3].outcome).toBe('missed');
+    expect(g.slots[3].nearest!.offsetMs).toBeCloseTo(160, 6);
+    expect(g.slots[3].nearest!.countedAt).toBe(4);
+  });
+  it('report nothing when no attack is within an eighth note', () => {
+    const g = gradeTake(s, [], { latency: LAT });
+    expect(g.slots[0].nearest).toBeUndefined();
+  });
+});

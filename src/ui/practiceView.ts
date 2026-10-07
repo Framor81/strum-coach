@@ -372,7 +372,13 @@ function dotChartHtml(t: TakeRecord): string {
     }
     const offs = rs.filter((r) => r.offsetMs !== undefined).map((r) => r.offsetMs!);
     const missed = rs.filter((r) => r.outcome === 'missed').length;
-    if (!offs.length || missed / rs.length >= 0.5) return `<div class="col c-miss" title="“${name}”: missed in ${missed} of ${rs.length} bars"><span class="pt x" style="top:50%"></span></div>`;
+    if (!offs.length || missed / rs.length >= 0.5) {
+      // Mostly missed: put the ✕ where the closest strums actually landed, if there were any.
+      const near = rs.filter((r) => r.outcome === 'missed' && r.nearest).map((r) => r.nearest!.offsetMs);
+      const at = near.length ? near.reduce((a, b) => a + b, 0) / near.length : null;
+      const hint = at !== null ? `; closest strums averaged ${Math.abs(Math.round(at))} ms ${at > 0 ? 'late' : 'early'}` : '';
+      return `<div class="col c-miss" title="“${name}”: missed in ${missed} of ${rs.length} bars${hint}"><span class="pt x" style="top:${at !== null ? y(at) : 50}%"></span></div>`;
+    }
     const mean = offs.reduce((a, b) => a + b, 0) / offs.length;
     const cls = Math.abs(mean) <= tol ? 'c-ok' : mean > 0 ? 'c-late' : 'c-early';
     const lo = y(Math.min(...offs));

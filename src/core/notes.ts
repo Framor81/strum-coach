@@ -27,7 +27,14 @@ export function audioNotes(g: GradeResult): Note[] {
       const at = strums.filter((r) => r.slot.pos === pos);
       const hits = at.filter((r) => r.outcome === kind);
       if (at.length < 2 || hits.length < 2 || hits.length / at.length < 0.4) continue;
-      const avg = kind !== 'missed' ? `, average ${fmt(hits.reduce((a, h) => a + (h.offsetMs ?? 0), 0) / hits.length)}` : '';
+      // For misses, say where the closest strums landed if they were played but too far off.
+      const near = hits.filter((h) => h.nearest).map((h) => h.nearest!.offsetMs);
+      const avg =
+        kind !== 'missed'
+          ? `, average ${fmt(hits.reduce((a, h) => a + (h.offsetMs ?? 0), 0) / hits.length)}`
+          : near.length >= hits.length / 2
+            ? `, your closest strums were ${fmt(near.reduce((a, b) => a + b, 0) / near.length)}, too far off to count`
+            : '';
       parts.push(`"${positionName(pos)}" (${hits.length} of ${at.length} bars${avg})`);
       evidence.push(...hits.map((h) => h.slot.index));
     }

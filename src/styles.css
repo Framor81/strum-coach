@@ -308,13 +308,14 @@ button.chip[aria-pressed='true'] { background: var(--accent-soft); border-color:
 .bargrid { display: grid; grid-template-columns: 56px repeat(8, minmax(0, 1fr)); gap: 4px; font-size: 0.85rem; }
 .bargrid .h { text-align: center; font-weight: 700; color: var(--ink-2); }
 .bargrid .bl { color: var(--muted); align-self: center; }
-.bargrid button.c { font: inherit; font-weight: 700; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+.bargrid button.c { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; font: inherit; font-weight: 700; height: 42px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
 .bargrid button.c.on-time { background: rgba(67, 214, 176, 0.14); border-color: transparent; color: var(--ok); }
 .bargrid button.c.early { background: var(--early); color: #08121f; border-color: transparent; }
 .bargrid button.c.late { background: var(--late); color: #1c1405; border-color: transparent; }
 .bargrid button.c.missed { background: var(--miss); color: #200808; border-color: transparent; }
 .bargrid button.c.ghost-hit { background: var(--ghosthit); color: #160c20; border-color: transparent; }
 .bargrid button.c.ghost-ok { border-style: dashed; color: var(--muted); }
+.bargrid button.c small { font-size: 0.7rem; font-weight: 600; opacity: 0.9; font-variant-numeric: tabular-nums; }
 .bargrid button.c.sel { outline: 2px solid var(--ink); outline-offset: 1px; }
 .bargrid button.c:disabled { cursor: default; }
 .legend.small { font-size: 0.82rem; gap: 14px; margin-top: 8px; }

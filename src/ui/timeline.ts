@@ -116,7 +116,8 @@ export function drawTimeline(canvas: HTMLCanvasElement, d: TimelineData, view: {
     if (r && r.outcome === 'missed') {
       c.fillStyle = css('--miss');
       c.font = '700 12px system-ui, sans-serif';
-      c.fillText('missed', X, attackY + 4);
+      const nm = r.nearest?.offsetMs;
+      c.fillText(nm !== undefined ? `missed (${nm > 0 ? '+' : '−'}${Math.abs(Math.round(nm))})` : 'missed', X, attackY + 4);
     }
   }
 
