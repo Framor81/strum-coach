@@ -37,7 +37,10 @@ const OPEN_E_MAJOR = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63];
  * plus a short pick-noise burst. The attack (first string) is at sample 0.
  */
 /** `decay` closer to 1 = longer sustain (0.996 short, 0.9993 rings for several seconds). */
-export function synthStrum(sampleRate: number, opts: { direction?: 'down' | 'up'; spreadMs?: number; seconds?: number; seed?: number; decay?: number } = {}): Float32Array<ArrayBuffer> {
+export function synthStrum(
+  sampleRate: number,
+  opts: { direction?: 'down' | 'up'; spreadMs?: number; seconds?: number; seed?: number; decay?: number; burst?: number; lowpassHz?: number } = {},
+): Float32Array<ArrayBuffer> {
   const seconds = opts.seconds ?? 1.2;
   const spread = (opts.spreadMs ?? 4) / 1000;
   const rand = rng(opts.seed ?? 7);
@@ -49,7 +52,16 @@ export function synthStrum(sampleRate: number, opts: { direction?: 'down' | 'up'
     for (let k = 0; k + off < out.length; k++) out[k + off] += s[k] * 0.22;
   });
   const burst = Math.round(0.004 * sampleRate);
-  for (let k = 0; k < burst; k++) out[k] += rand() * 0.15 * (1 - k / burst);
+  const burstLevel = opts.burst ?? 0.15;
+  for (let k = 0; k < burst; k++) out[k] += rand() * burstLevel * (1 - k / burst);
+  if (opts.lowpassHz) {
+    // One-pole low-pass, twice: a darker, rounder tone (fingers or a soft pick, a dull mic).
+    const a = Math.exp((-2 * Math.PI * opts.lowpassHz) / sampleRate);
+    for (let pass = 0; pass < 2; pass++) {
+      let y = 0;
+      for (let k = 0; k < out.length; k++) out[k] = y = (1 - a) * out[k] + a * y;
+    }
+  }
   // Normalise peak to 0.5
   let peak = 0;
   for (let k = 0; k < out.length; k++) peak = Math.max(peak, Math.abs(out[k]));
@@ -92,12 +104,20 @@ export function renderTake(opts: {
   seed?: number;
   /** String sustain (see synthStrum). */
   decay?: number;
+  /**
+   * 'real': a harder, more realistic strum: almost no pick snap, darker tone, a slow 25 ms (down) /
+   * 15 ms (up) sweep across the strings and long sustain. The default 'easy' strums are bright and tight.
+   */
+  style?: 'easy' | 'real';
 }): Float32Array<ArrayBuffer> {
   const sr = opts.sampleRate;
   const out = new Float32Array(Math.round(opts.seconds * sr));
-  const ring = opts.decay ? 4 : 1.2;
-  const down = synthStrum(sr, { direction: 'down', seed: 11, decay: opts.decay, seconds: ring });
-  const up = synthStrum(sr, { direction: 'up', seed: 23, decay: opts.decay, seconds: ring });
+  const real = opts.style === 'real';
+  const decay = opts.decay ?? (real ? 0.999 : undefined);
+  const ring = decay ? 4 : 1.2;
+  const shape = real ? { burst: 0.01, lowpassHz: 2500 } : {};
+  const down = synthStrum(sr, { direction: 'down', seed: 11, decay, seconds: ring, ...shape, spreadMs: real ? 25 / 5 : undefined });
+  const up = synthStrum(sr, { direction: 'up', seed: 23, decay, seconds: ring, ...shape, spreadMs: real ? 15 / 3 : undefined });
   const add = (src: Float32Array, at: number, g: number) => {
     const off = Math.round(at * sr);
     for (let k = 0; k < src.length; k++) {

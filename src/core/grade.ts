@@ -7,7 +7,8 @@ export interface Attack {
   levelDb?: number;
 }
 
-export type StrumOutcome = 'on-time' | 'early' | 'late' | 'missed';
+/** 'uncertain': something faint was there, too weak to judge. Shown, but left out of the score. */
+export type StrumOutcome = 'on-time' | 'early' | 'late' | 'missed' | 'uncertain';
 export type GhostOutcome = 'ghost-ok' | 'ghost-hit';
 
 export interface SlotResult {
@@ -42,6 +43,8 @@ export interface GradeCounts {
   early: number;
   late: number;
   missed: number;
+  /** Strums too faint to judge either way (excluded from the score). */
+  uncertain: number;
   ghostHits: number;
   doubles: number;
   extras: number;
@@ -84,9 +87,10 @@ export const SCORE_RULES = {
  * Classification. |offset| ≤ tolerance → on time; otherwise early (negative) or late (positive).
  * Tolerance = clamp(20% of an eighth note, 30 ms, 70 ms). See onTimeTolerance().
  *
- * Score = 100 × max(0, (onTime×1 + (early+late)×0.5 − extras×0.5) / expectedStrums).
+ * Score = 100 × max(0, (onTime×1 + (early+late)×0.5 − extras×0.5) / judgedStrums), where judged strums
+ * exclude "uncertain" ones (a faint peak too weak to call either way).
  */
-export function gradeTake(slots: Slot[], attacks: Attack[], opts: { latency: number }): GradeResult {
+export function gradeTake(slots: Slot[], attacks: Attack[], opts: { latency: number; uncertain?: Set<number> }): GradeResult {
   const sorted = [...attacks].sort((a, b) => a.time - b.time);
   const expectedTimes = slots.map((s) => s.time + opts.latency);
   const buckets: Attack[][] = slots.map(() => []);
@@ -120,7 +124,7 @@ export function gradeTake(slots: Slot[], attacks: Attack[], opts: { latency: num
 
   const results: SlotResult[] = [];
   const extras: ExtraAttack[] = [];
-  const counts: GradeCounts = { expected: 0, onTime: 0, early: 0, late: 0, missed: 0, ghostHits: 0, doubles: 0, extras: 0 };
+  const counts: GradeCounts = { expected: 0, onTime: 0, early: 0, late: 0, missed: 0, uncertain: 0, ghostHits: 0, doubles: 0, extras: 0 };
   const offsets: number[] = [];
 
   slots.forEach((slot, i) => {
@@ -130,8 +134,9 @@ export function gradeTake(slots: Slot[], attacks: Attack[], opts: { latency: num
     if (slot.stroke === 'strum') {
       counts.expected++;
       if (!bucket.length) {
-        counts.missed++;
-        results.push({ slot, expected, tolerance, outcome: 'missed' });
+        const outcome = opts.uncertain?.has(slot.index) ? 'uncertain' : 'missed';
+        counts[outcome === 'uncertain' ? 'uncertain' : 'missed']++;
+        results.push({ slot, expected, tolerance, outcome });
         return;
       }
       let match = bucket[0];
@@ -178,7 +183,9 @@ export function gradeTake(slots: Slot[], attacks: Attack[], opts: { latency: num
 
   const points = counts.onTime * SCORE_RULES.onTime + (counts.early + counts.late) * SCORE_RULES.earlyLate;
   const penalty = counts.extras * SCORE_RULES.extraPenalty;
-  const score = counts.expected ? Math.round(100 * Math.max(0, (points - penalty) / counts.expected)) : null;
+  // Uncertain strums are left out entirely: neither credit nor blame.
+  const judged = counts.expected - counts.uncertain;
+  const score = judged > 0 ? Math.round(100 * Math.max(0, (points - penalty) / judged)) : null;
   const mean = offsets.length ? offsets.reduce((a, b) => a + b, 0) / offsets.length : null;
   const meanAbs = offsets.length ? offsets.reduce((a, b) => a + Math.abs(b), 0) / offsets.length : null;
 
@@ -189,7 +196,7 @@ export function gradeTake(slots: Slot[], attacks: Attack[], opts: { latency: num
     score,
     points,
     penalty,
-    timingAccuracy: counts.expected ? Math.round((100 * counts.onTime) / counts.expected) : null,
+    timingAccuracy: judged > 0 ? Math.round((100 * counts.onTime) / judged) : null,
     meanOffsetMs: mean,
     meanAbsOffsetMs: meanAbs,
     ignored,

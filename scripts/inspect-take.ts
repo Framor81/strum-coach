@@ -36,8 +36,11 @@ console.log(`take: ${d.bpm} BPM, ${d.bars} bars, latency ${(latency * 1000).toFi
 console.log(`saved verdict: score ${d.grade.score}, gradable ${d.confidence.gradable} (${d.confidence.level}) ${d.confidence.reasons.join(' / ')}`);
 console.log(`signal: peak ${d.signal.peakDb.toFixed(1)} dBFS, clip ${(d.signal.clipFraction * 100).toFixed(2)}%, noise ${d.noiseDb.toFixed(1)} dBFS, calibration ${JSON.stringify(d.calibration)}`);
 
-const r = analyzeTake({ samples, sampleRate, sampleStart: d.recording.startTime, schedule, latency, calibration: null, metronomeAudible: d.clickSound, clickPitch: d.clickPitch, gapFraction: 0, motion: null });
-console.log(`re-run (no calibration profile): score ${r.grade.score}, gradable ${r.confidence.gradable}, counts ${JSON.stringify(r.grade.counts)}`);
+const r = analyzeTake({ samples, sampleRate, sampleStart: d.recording.startTime, schedule, latency, manualOffset: d.latency.manual, calibration: null, metronomeAudible: d.clickSound, clickPitch: d.clickPitch, gapFraction: 0, motion: null });
+console.log(`re-run: score ${r.grade.score}, gradable ${r.confidence.gradable} (${r.confidence.level}), counts ${JSON.stringify(r.grade.counts)}`);
+console.log(`latency used ${(r.latencyUsed * 1000).toFixed(0)} ms (${r.latencySource}${r.clickDelay ? `, ${r.clickDelay.found} clicks, MAD ${r.clickDelay.madMs.toFixed(1)} ms` : ''}), grid offset hint ${r.offsetHintMs ?? '—'} ms`);
+console.log(`detection: ${JSON.stringify(Object.fromEntries(Object.entries(r.detection).map(([k, v]) => [k, typeof v === 'number' ? +v.toFixed(3) : v])))}`);
+console.log(`reasons: ${r.confidence.reasons.join(' / ')}`);
 
 // Raw detector output with a low threshold, to see what was nearly detected.
 const det = detectOnsets(samples, { sampleRate, excludeHz: clickExcludeHz(d.clickPitch), threshold: 0.2, minIoi: 0.05 });

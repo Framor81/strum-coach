@@ -134,12 +134,9 @@ describe('end-to-end audio grading on synthetic takes', () => {
     const quiet = renderTake({ sampleRate: SR, seconds: 1.5, strums: [], noiseLevel: 0.002, seed: 3 });
     const cal = { noiseDb: rmsDb(quiet, 0, quiet.length), noiseProfile: measureNoiseProfile(quiet, { sampleRate: SR, excludeHz: clickExcludeHz('low') }), sampleRate: SR, clickPitch: 'low' as const, clickBleed: false };
     const r = analyzeTake({ ...input, calibration: cal });
+    expect(r.noiseDb).toBeCloseTo(cal.noiseDb, 6);
     expect(r.confidence.level).toBe('high');
     expect(r.grade.score).toBe(100);
-    // A calibration made with a different click pitch isn't applied (its noise bands differ).
-    const other = analyzeTake({ ...input, clickPitch: 'high', calibration: cal });
-    expect(other.confidence.reasons.join(' ')).toMatch(/No calibration matching these settings/);
-    expect(other.grade.score).toBe(100);
   });
 
   it('hears every strum while strings keep ringing (soft upstrokes over sustain)', () => {

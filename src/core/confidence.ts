@@ -5,17 +5,23 @@ export type ConfidenceLevel = 'high' | 'medium' | 'low';
 export interface ConfidenceInput {
   peakDb: number;
   clipFraction: number;
-  /** Background noise level (dBFS): calibration silence if available, else the take's quietest moments. */
+  /** Background noise (dBFS), from calibration or the pre-roll. */
   noiseDb: number;
-  noiseSource: 'calibration' | 'take';
-  /** Median RMS level of detected attacks (dBFS). */
+  /** RMS level while you were playing (dBFS). */
+  playedDb: number;
+  /** Median level of detected strums (dBFS). */
   medianAttackDb: number | null;
-  /** Attacks detected inside the graded window. */
-  attacksInWindow: number;
   grade: GradeResult;
-  slotCount: number;
-  /** Calibration found the metronome click leaking into the mic as detectable attacks. */
-  clickBleed: boolean;
+  strumSlots: number;
+  bars: number;
+  /** Onset-curve statistics from grid-informed detection. */
+  contrast: { bgMed: number; bgSpread: number; ref: number; thStrum: number };
+  /** Extra attacks far from any grid position. */
+  offGridExtras: number;
+  offsetHintMs: number | null;
+  toleranceMs: number;
+  latencyMs: number;
+  latencySource: 'measured' | 'estimated';
   metronomeAudible: boolean;
   /** Fraction of the take with missing audio (dropped buffers). */
   gapFraction: number;
@@ -26,50 +32,64 @@ export interface Confidence {
   gradable: boolean;
   /** Why confidence was reduced, or why the take couldn't be graded. */
   reasons: string[];
+  /** Strum level above background (dB), for display. */
   snrDb: number | null;
 }
 
 /**
  * Detection confidence describes how far we can trust the *measurement*, not how well you played.
- *
- * Low (ungradable) when any of these hold:
- *  - recording peak below −50 dBFS (nearly silent)
- *  - attacks are less than 8 dB above the background noise
- *  - fewer than 30% as many attacks as expected strums (likely no playing reached the mic)
- *  - more than 1.5 attacks per eighth-note position (noise or talking being picked up)
- *  - more than 5% of the audio is missing
- * Medium when attacks are 8–15 dB above noise, more than 1% of samples clip, the metronome is
- * leaking into the mic, or audio has small gaps.
+ * The take is refused only when measuring is impossible:
+ *  - nearly silent recording (peak < −50 dBFS) or > 5% of the audio missing
+ *  - nothing louder than the background while you should have been playing (< 6 dB above it)
+ *  - strums don't stand out from the background on the onset curve
+ *  - more than half the strums too faint to judge ("uncertain")
+ *  - more than 3 strong off-beat attacks per bar (noise, talking, tapping)
+ * Otherwise it grades, and lowers confidence (with the reason) for: >15% uncertain strums, >1
+ * off-beat attack per bar, clipping, or strums consistently offset beyond the on-time window.
  */
 export function assessConfidence(c: ConfidenceInput): Confidence {
   const low: string[] = [];
   const med: string[] = [];
+  const info: string[] = [];
+  const g = c.grade;
   const snr = c.medianAttackDb !== null ? c.medianAttackDb - c.noiseDb : null;
-  const expected = c.grade.counts.expected;
+  const uncertainShare = c.strumSlots ? g.counts.uncertain / c.strumSlots : 0;
+  const offPerBar = c.offGridExtras / c.bars;
 
   if (c.peakDb < -50) low.push(`The recording is nearly silent (peak ${c.peakDb.toFixed(0)} dBFS). Check that the right microphone is selected and move it closer to the guitar.`);
   if (c.gapFraction > 0.05) low.push(`${Math.round(c.gapFraction * 100)}% of the audio is missing (the browser dropped audio buffers).`);
-  else if (c.gapFraction > 0) med.push('Some audio buffers were dropped, so a few short gaps may hide attacks.');
-
-  if (expected > 0 && c.attacksInWindow < 0.3 * expected) {
-    low.push(`Only ${c.attacksInWindow} strum-like attacks were detected for ${expected} expected strums. Either the guitar wasn't reaching the mic or the playing stopped.`);
+  else if (c.gapFraction > 0) med.push('Some audio buffers were dropped, so a few short gaps may hide strums.');
+  if (!low.length && c.playedDb < c.noiseDb + 6) {
+    low.push(`Nothing much louder than the background (${c.noiseDb.toFixed(0)} dBFS) was heard while you should have been playing. Is the guitar close enough to the mic?`);
+  } else if (!low.length && c.contrast.ref < Math.max(0.3, c.contrast.bgMed + 4 * c.contrast.bgSpread)) {
+    low.push("Strums didn't stand out from the background sound clearly enough to time them. Reduce noise or move the mic closer.");
   }
-  if (c.attacksInWindow > 1.5 * c.slotCount) {
-    low.push(`${c.attacksInWindow} attack-like sounds were detected for ${c.slotCount} eighth-note positions. Background noise, talking or tapping is probably being picked up.`);
+  if (!low.length && uncertainShare > 0.5) {
+    low.push(`${g.counts.uncertain} of ${c.strumSlots} strums were too faint to judge. Strum a bit firmer, or move the mic closer.`);
+  } else if (uncertainShare > 0.15) {
+    med.push(`${g.counts.uncertain} strums were too faint to judge and were left out of the score (marked ?).`);
   }
-  if (snr !== null) {
-    if (snr < 8) low.push(`Strums are only ${snr.toFixed(0)} dB louder than the background (${c.noiseDb.toFixed(0)} dBFS). At least 8 dB is needed to separate attacks from noise reliably.`);
-    else if (snr < 15) med.push(`Strums are ${snr.toFixed(0)} dB above the background noise. Soft upstrokes may be missed, so play a little louder or reduce the noise.`);
-  }
+  if (!low.length && offPerBar > 3) low.push('There were a lot of strong sounds off the beat (noise, talking or tapping?), so the take can\'t be judged fairly.');
+  else if (offPerBar > 1) med.push('Several strong sounds landed well off the beat. If those weren\'t strums, background noise may be affecting the grade.');
   if (c.clipFraction > 0.01) med.push(`${(c.clipFraction * 100).toFixed(1)}% of samples are clipped (too loud). Move the mic back or lower the input gain.`);
-  if (c.clickBleed && c.metronomeAudible) med.push('Calibration found metronome clicks leaking into the mic. Use headphones or the silent metronome option for cleaner results.');
-  const info: string[] = [];
-  if (c.noiseSource === 'take') info.push('No calibration matching these settings (calibrate again after changing the click pitch), so background noise was estimated from the quietest parts of the take.');
+  if (c.offsetHintMs !== null) {
+    const ms = Math.abs(c.offsetHintMs);
+    med.push(
+      `Most strums landed about ${ms} ms ${c.offsetHintMs > 0 ? 'after' : 'before'} the beat. If you felt on the beat, the timing setup is probably off by about that much${
+        c.latencySource === 'estimated' ? ' (the click wasn\'t audible to the mic, so latency was estimated). Try the sync check in Settings' : '. Adjust latency in Settings'
+      }. If you really were ${c.offsetHintMs > 0 ? 'dragging' : 'rushing'}, the grade is right.`,
+    );
+  }
+  info.push(
+    c.latencySource === 'measured'
+      ? `Latency measured from the count-in clicks: ${Math.round(c.latencyMs)} ms.`
+      : `Latency estimated: ${Math.round(c.latencyMs)} ms.${c.metronomeAudible ? ' The click wasn\'t audible to the mic (headphones?), so it couldn\'t be measured.' : ''}`,
+  );
 
   const level: ConfidenceLevel = low.length ? 'low' : med.length ? 'medium' : 'high';
   return {
     level,
-    gradable: low.length === 0 && expected > 0,
+    gradable: low.length === 0 && g.counts.expected - g.counts.uncertain > 0,
     reasons: low.length ? low : [...med, ...info],
     snrDb: snr,
   };

@@ -314,6 +314,7 @@ button.chip[aria-pressed='true'] { background: var(--accent-soft); border-color:
 .bargrid button.c.late { background: var(--late); color: #1c1405; border-color: transparent; }
 .bargrid button.c.missed { background: var(--miss); color: #200808; border-color: transparent; }
 .bargrid button.c.ghost-hit { background: var(--ghosthit); color: #160c20; border-color: transparent; }
+.bargrid button.c.uncertain { border-style: dashed; border-color: var(--line-2); color: var(--ink-2); }
 .bargrid button.c.ghost-ok { border-style: dashed; color: var(--muted); }
 .bargrid button.c small { font-size: 0.7rem; font-weight: 600; opacity: 0.9; font-variant-numeric: tabular-nums; }
 .bargrid button.c.sel { outline: 2px solid var(--ink); outline-offset: 1px; }

@@ -372,6 +372,7 @@ function dotChartHtml(t: TakeRecord): string {
     }
     const offs = rs.filter((r) => r.offsetMs !== undefined).map((r) => r.offsetMs!);
     const missed = rs.filter((r) => r.outcome === 'missed').length;
+    if (!offs.length && !missed) return `<div class="col" title="“${name}”: too faint to judge"><span class="pt ghost" style="top:50%"></span></div>`;
     if (!offs.length || missed / rs.length >= 0.5) {
       // Mostly missed: put the ✕ where the closest strums actually landed, if there were any.
       const near = rs.filter((r) => r.outcome === 'missed' && r.nearest).map((r) => r.nearest!.offsetMs);

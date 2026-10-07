@@ -55,9 +55,10 @@ The project started empty, so it uses the lightest setup that keeps the signal p
 |---|---|
 | Timing | Everything runs on the `AudioContext` clock. A take's clicks are scheduled up front, sample-accurately. Visuals follow the *audible* clock (the later of `getOutputTimestamp()` and the reported output latency, plus any delay set in the sync check), drawn ~25 ms ahead to cover display latency, and switch on instantly so they land with the beep. |
 | Recording | An `AudioWorklet` captures raw mono PCM stamped with `currentFrame`. Browser echo cancellation, noise suppression and AGC are disabled. Chord practice streams the same capture continuously into a 4 s ring buffer. |
-| Latency | Expected strum time = scheduled click + speaker output delay + mic input delay (reported, else 10 ms assumed) + sync-check delay + optional manual adjustment. |
+| Latency | **Measured on every take when the click reaches the mic** (speakers): each count-in click is found by narrow-band demodulation at its pitch, and the median delay (≥ 3 clicks agreeing within 3 ms) is the true round trip. Otherwise (headphones) it's estimated: speaker output delay + mic input delay (reported, else 10 ms) + sync-check delay. Your manual adjustment is added either way. |
 | Click rejection | Clicks are Gaussian-windowed sine tones (Low 880/659 Hz by default, Medium, or High). The strum detector ignores ±350 Hz around them and their 2nd harmonics. |
-| Strum detection | Log band-energy flux (≈10.7 ms frames, 2.7 ms hop, ~300 Hz bands). Each band is compared with its own maximum over the previous ~30 ms, so beating strings don't trigger. **Background noise always comes from moments you aren't playing:** calibration, the pre-roll/count-in, or quiet stretches, never from the ringing guitar. A re-strum over ringing strings counts if it rises ≥ 2 dB or has a strong spectral attack. |
+| Strum detection | **Grid-informed** (see below). The onset curve is log band-energy flux (≈10.7 ms frames, 2.7 ms hop, ~300 Hz bands, the guitar's full 80 Hz–8 kHz range), with each band compared with its own maximum over the previous ~30 ms, plus a *breadth* curve: the share of bands rising at once. **Background noise always comes from moments you aren't playing**, never from the ringing guitar. |
+| Click handling | Click tones are suppressed only **at the moments a click is heard** (time-gated, ±35 ms, ±400 Hz around the click tones), and only if the take shows the click reaching the mic. Between clicks, the detector hears the whole guitar spectrum. |
 | Chord recognition | Analysis by synthesis (details below). |
 | Video | `MediaRecorder` video is aligned to the raw capture by cross-correlating its audio track. If that fails, it falls back to the recorder start time, and the UI says so. |
 | Camera motion | Frame differencing at 160×120 inside a movable "strumming zone": motion energy and the vertical centroid of changed pixels, per frame. |
@@ -77,16 +78,33 @@ When a strum is heard, the model analyses the ringing chord 80–750 ms after th
 
 It's a hand-built model, not a trained network, so its reasoning is inspectable. The "heard notes" display comes from the same fit across all guitar notes.
 
+### Grid-informed strum detection
+
+A blind detector needs one threshold everywhere, and generic onset detectors manage only ~75–80% F1 on strums even on clean pickup audio (Murgul et al., ISMIR 2025). The app knows where each strum *should* be, so:
+
+1. **Search windows:** each expected position gets a window of ±min(35% of an eighth, 120 ms).
+2. **Thresholds learned from the take:**
+   - **Background:** the onset curve before you play and between the windows.
+   - **"False strum" level:** the 95th-percentile *peak* of that background (ringing blooms, beating).
+   - **Typical strum strength:** the median of the stronger half of strum peaks.
+   - **Strum threshold:** the largest of background + 5×spread, 1.25× the background peak level, 6% of a typical strum, and 0.15.
+3. **A strum** needs that strength **and** breadth: ≥ 12% of bands rising at once. Ringing strings that bloom between strums are strong enough but too narrow.
+4. **Timing** is the leading edge (where the curve first reaches 40% of the peak), approximating first-string contact across a 10–40 ms strum sweep.
+5. **Uncertain:** a suggestive but sub-threshold rise is marked **?** (too faint to judge) and left out of the score, not called missed.
+6. **Extras:** ghost positions, second hits and off-grid sounds need 20% more than the strum threshold *and* ≥ 20% breadth, so ringing never counts as a ghost hit.
+7. **Offset check:** if the strums line up best with the grid shifted by more than the on-time window, the app says so (a latency problem, or genuine dragging/rushing). If the shift exceeds a quarter of an eighth, it searches around where the strums actually are, but still grades against the real beat.
+
 ## Strumming score
 
 - **Matching:** each detected attack belongs to the nearest eighth-note position (within half an eighth). Each expected strum takes at most one attack. Other attacks are **double** extras, and attacks at ghost positions are **hits on a ghost**. Ghost positions never count as missed.
 - **On-time window:** `±clamp(20% of an eighth note, 30 ms, 70 ms)`, which scales with tempo.
 - **Score** = `100 × max(0, (onTime + 0.5 × (early + late) − 0.5 × extras) / expectedStrums)`.
-- **Detection confidence is separate from the score.** If strums are less than 8 dB above the noise, the audio is nearly silent, there are implausibly few or many attacks, or audio is missing, the take is **not graded** and the reasons are shown.
+- **Uncertain** strums (marked ?) are excluded from the score entirely.
+- **Detection confidence is separate from the score.** The take is refused only when measuring is impossible: a nearly silent recording, missing audio, nothing louder than the background while you should be playing, strums that don't stand out, more than half the strums too faint to judge, or more than 3 strong off-beat sounds per bar. Otherwise it grades and explains anything that lowers confidence.
 
 ## Verification
 
-`npm test` runs 72 tests on controlled, synthesized input: Karplus–Strong strings, room noise, metronome bleed and detuning.
+`npm test` runs 87 tests on controlled, synthesized input: Karplus–Strong strings, room noise, metronome bleed and detuning.
 
 **Strumming:**
 - Drift-free scheduling and tempo changes.
@@ -94,6 +112,13 @@ It's a hand-built model, not a trained network, so its reasoning is inspectable.
 - Ghost strokes are never missed.
 - The detector finds every strum within 10 ms with click bleed at all three pitches.
 - **Soft upstrokes over strings that keep ringing** are all detected (regression test for the "ringing raises the level" issue).
+- **Realistic strums** (no pick snap, dark tone, slow 25/15 ms sweep, long sustain, quieter upstrokes; true latency 65 ms vs a 20 ms estimate):
+  - With the click audible, latency is measured within 3 ms and on-time takes score ≥ 95 at 70/100/130 BPM, with no misses.
+  - Skipped strums are never credited.
+  - Real late upstrokes are still caught.
+  - With headphones, every strum is still found, and a consistent offset is pointed out.
+  - Very soft upstrokes become "too faint" rather than a refusal.
+  - Before this change, the same perfectly played takes scored 30–60 at 130 BPM and 53 with soft upstrokes.
 - Silent and noisy takes are refused, and interrupted takes are graded on completed bars.
 - Camera motion analysis and A/V alignment are tested too.
 

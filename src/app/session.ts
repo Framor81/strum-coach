@@ -326,6 +326,8 @@ export class PracticeSession {
       sampleStart: recording.startTime,
       schedule,
       latency: latency.total,
+      manualOffset: latency.manual,
+      clickOnAnd: s.clickOnAnd,
       calibration: this.calibration,
       metronomeAudible: s.clickSound,
       clickPitch: s.clickPitch,

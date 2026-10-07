@@ -113,6 +113,11 @@ export function drawTimeline(canvas: HTMLCanvasElement, d: TimelineData, view: {
     c.fillText(`${s.label}${s.direction === 'down' ? '↓' : '↑'}`, X, 14);
     c.font = '10px system-ui, sans-serif';
     c.fillText(s.stroke === 'strum' ? 'strum' : 'ghost', X, 27);
+    if (r && r.outcome === 'uncertain') {
+      c.fillStyle = css('--muted');
+      c.font = '700 12px system-ui, sans-serif';
+      c.fillText('? too faint', X, attackY + 4);
+    }
     if (r && r.outcome === 'missed') {
       c.fillStyle = css('--miss');
       c.font = '700 12px system-ui, sans-serif';

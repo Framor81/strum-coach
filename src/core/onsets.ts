@@ -29,6 +29,16 @@ export interface OnsetOptions {
   minIoi?: number;
   /** Required spectral-flux height above the local median, in mean dB rise per band. */
   threshold?: number;
+  /**
+   * Time-gated click suppression: around each of `gateTimes` (seconds from buffer start, ±gateHalfS),
+   * bands within `gateWidthHz` of any `gateHz` are held at their previous value so a click can't
+   * register as an attack, while the rest of the spectrum (and the same bands between clicks) stays
+   * fully available to hear the guitar.
+   */
+  gateHz?: number[];
+  gateTimes?: number[];
+  gateWidthHz?: number;
+  gateHalfS?: number;
   /** Band changes this far below the loudest band are ignored (dB). */
   dynamicRangeDb?: number;
 }
@@ -47,6 +57,8 @@ export interface Onset {
 export interface OnsetAnalysis {
   onsets: Onset[];
   flux: Float32Array;
+  /** Per frame: share of bands rising ≥ 1.5 dB (how broadband the rise is). */
+  breadth: Float32Array;
   hopSeconds: number;
   /** Time (s) of flux frame 0. */
   fluxOffset: number;
@@ -114,6 +126,8 @@ function logSpectrogram(samples: Float32Array, sampleRate: number, { bins, maske
   }
   const scale = 2 / winSum; // sine of amplitude A → |X| ≈ A
   const bands = groupBands(bins, sampleRate / frameSize);
+  const binHz = sampleRate / frameSize;
+  const bandHz = bands.map((b) => [b[0] * binHz, b[b.length - 1] * binHz] as [number, number]);
   const K = bands.length;
   const spec = new Float32Array(frames * K);
   const maskBands = groupBands(masked, sampleRate / frameSize);
@@ -138,7 +152,7 @@ function logSpectrogram(samples: Float32Array, sampleRate: number, { bins, maske
       maskMax[n] = Math.max(maskMax[n], 10 * Math.log10(p + 1e-14));
     }
   }
-  return { spec, frames, K, frameSize, hop, maskMax };
+  return { spec, frames, K, frameSize, hop, maskMax, bandHz };
 }
 
 function percentile(values: ArrayLike<number>, p: number): number {
@@ -209,7 +223,7 @@ export function detectOnsets(samples: Float32Array, opts: OnsetOptions): OnsetAn
   const threshold = opts.threshold ?? DEFAULT_THRESHOLD;
   const minIoi = opts.minIoi ?? 0.08;
   const sel = selectBins(sr, frameParams(sr).frameSize, opts.excludeHz ?? [], opts.excludeWidthHz ?? EXCLUDE_WIDTH_HZ);
-  const { spec, frames, K, frameSize, hop, maskMax } = logSpectrogram(samples, sr, sel);
+  const { spec, frames, K, frameSize, hop, maskMax, bandHz } = logSpectrogram(samples, sr, sel);
   const noise = opts.noiseProfile && opts.noiseProfile.length === K ? opts.noiseProfile : estimateNoiseProfile(spec, frames, K);
 
   // Floor each band at noise + margin.
@@ -218,6 +232,20 @@ export function detectOnsets(samples: Float32Array, opts: OnsetOptions): OnsetAn
       const fl = noise[j] + FLOOR_MARGIN_DB;
       const i = n * K + j;
       if (spec[i] < fl) spec[i] = fl;
+    }
+  }
+
+  // Time-gated click suppression (see OnsetOptions.gateHz).
+  if (opts.gateHz?.length && opts.gateTimes?.length) {
+    const width = opts.gateWidthHz ?? 400;
+    const half = opts.gateHalfS ?? 0.035;
+    const gated = bandHz.map(([lo, hi], j) => (opts.gateHz!.some((f) => f + width >= lo && f - width <= hi) ? j : -1)).filter((j) => j >= 0);
+    const times = [...opts.gateTimes].sort((a, b) => a - b);
+    let ti = 0;
+    for (let n = 1; n < frames; n++) {
+      const t = (n * hop + frameSize / 2) / sr;
+      while (ti < times.length && times[ti] < t - half) ti++;
+      if (ti < times.length && Math.abs(times[ti] - t) <= half) for (const j of gated) spec[n * K + j] = spec[(n - 1) * K + j];
     }
   }
 
@@ -238,6 +266,9 @@ export function detectOnsets(samples: Float32Array, opts: OnsetOptions): OnsetAn
   const hopS = hop / sr;
   const REF = Math.max(2, Math.round(0.03 / hopS));
   const flux = new Float32Array(frames);
+  // Breadth: share of bands rising ≥ 1.5 dB above their recent max. A pick/finger attack lifts many
+  // bands at once; ringing strings that bloom or beat lift only a few.
+  const breadth = new Float32Array(frames);
   for (let n = LAG; n < frames; n++) {
     const lo = Math.max(0, n - LAG - REF);
     let refFrameMax = -Infinity;
@@ -249,8 +280,10 @@ export function detectOnsets(samples: Float32Array, opts: OnsetOptions): OnsetAn
       for (let m = lo; m <= n - LAG; m++) ref = Math.max(ref, spec[m * K + j]);
       const d = Math.max(spec[n * K + j], rel) - Math.max(ref, rel);
       if (d > 0) s += d;
+      if (d >= 1.5) breadth[n]++;
     }
     flux[n] = s / K;
+    breadth[n] /= K;
   }
 
   const hopSeconds = hopS;
@@ -306,7 +339,7 @@ export function detectOnsets(samples: Float32Array, opts: OnsetOptions): OnsetAn
     i = j + 1;
   }
 
-  return { onsets, flux, hopSeconds, fluxOffset, noiseProfile: noise };
+  return { onsets, flux, breadth, hopSeconds, fluxOffset, noiseProfile: noise };
 }
 
 export interface SignalStats {
