@@ -60,6 +60,8 @@ export class PracticeSession {
   camera: MediaStream | null = null;
   micError: string | null = null;
   cameraError: string | null = null;
+  /** Name of the audio input in use, and whether it's a guitar's direct output. */
+  input = { label: '', direct: false, why: 'default' as 'chosen' | 'guitar' | 'default' | 'chosen-missing' };
   calibration: CalibrationResult | null = null;
   phase: TakePhase = { kind: 'idle' };
   readonly video = document.createElement('video');
@@ -101,26 +103,17 @@ export class PracticeSession {
       this.camera = withCamera ? this.rig.cameraStream : null;
     } else {
       const gen = ++this.connectGen;
-      const r = await requestMedia(withCamera);
+      const r = await requestMedia(withCamera, s.inputDevice, s.inputLabel);
       if (gen !== this.connectGen) {
         // A newer connect() superseded this one while the permission prompt was open.
         stopStream(r.mic);
         stopStream(r.camera);
         return;
       }
-      this.mic = r.mic;
       this.micError = r.micError;
       this.camera = r.camera;
       this.cameraError = r.cameraError;
-      if (this.mic) {
-        this.micSource = new MediaStreamAudioSourceNode(this.engine.ctx, { mediaStream: this.mic });
-        this.engine.setInput(this.micSource);
-        this.mic.getAudioTracks()[0].addEventListener('ended', () => {
-          this.micError = 'The microphone was disconnected.';
-          if (this.phase.kind !== 'idle') this.requestStop('The microphone was disconnected during the take.');
-          this.onChange();
-        });
-      }
+      this.attachMic(r.mic, { label: r.inputLabel, direct: r.direct, why: r.inputWhy });
     }
     if (this.camera) {
       this.video.srcObject = this.camera;
@@ -139,6 +132,50 @@ export class PracticeSession {
     this.onChange();
   }
 
+  private attachMic(stream: MediaStream | null, input: PracticeSession['input']) {
+    this.mic = stream;
+    this.input = input;
+    if (!stream) return;
+    this.micSource = new MediaStreamAudioSourceNode(this.engine.ctx, { mediaStream: stream });
+    this.engine.setInput(this.micSource);
+    stream.getAudioTracks()[0].addEventListener('ended', () => {
+      if (this.mic !== stream) return; // replaced on purpose
+      this.micError = `${input.direct ? 'The guitar' : 'The microphone'} was disconnected.`;
+      if (this.phase.kind !== 'idle') this.requestStop(`${input.direct ? 'The guitar' : 'The microphone'} was disconnected during the take.`);
+      this.onDeviceLost?.();
+      this.onChange();
+    });
+  }
+
+  /** Called when the input device disappears (e.g. the guitar's USB cable was pulled). */
+  onDeviceLost: (() => void) | null = null;
+
+  /**
+   * Re-open just the audio input (camera untouched) following the input setting, e.g. after a guitar
+   * was plugged in. Streams to listeners keep running; calibration is reset because noise and levels
+   * differ between a mic and a direct input. Returns false if a take is running.
+   */
+  async reopenInput(): Promise<boolean> {
+    if (this.rig || this.phase.kind !== 'idle') return false;
+    const s = this.settings();
+    const r = await requestMedia(false, s.inputDevice, s.inputLabel);
+    if (!r.mic) {
+      this.micError = r.micError;
+      this.onChange();
+      return false;
+    }
+    this.micSource?.disconnect();
+    this.micSource = null;
+    const old = this.mic;
+    this.mic = null;
+    stopStream(old);
+    this.micError = null;
+    this.calibration = null;
+    this.attachMic(r.mic, { label: r.inputLabel, direct: r.direct, why: r.inputWhy });
+    this.onChange();
+    return true;
+  }
+
   disconnect(): void {
     this.tracker?.stop();
     this.tracker = null;
@@ -151,6 +188,7 @@ export class PracticeSession {
     this.rig = null;
     this.mic = this.camera = null;
     this.micError = this.cameraError = null;
+    this.input = { label: '', direct: false, why: 'default' };
     this.video.srcObject = null;
   }
 

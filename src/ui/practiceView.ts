@@ -265,10 +265,17 @@ function renderMic() {
         ? `<span class="${cal.ok ? 'ink2' : 'c-late'}">${cal.ok ? 'Calibrated' : 'Calibration found problems'}${cal.snrDb !== null ? ` · strums ${cal.snrDb.toFixed(0)} dB above noise` : ''}</span> <button class="btn link small" id="mic-cal">Recalibrate</button>`
         : `<span class="muted">Not calibrated yet. It runs automatically before your first take.</span>`;
   el.innerHTML = `
-    <div class="card-head"><h2>Microphone</h2>${status}</div>
+    <div class="card-head"><h2>${session.input.direct ? 'Guitar input' : 'Microphone'}</h2>${status}</div>
+    ${session.mic && session.input.label ? `<div class="input-badge" style="margin-bottom:8px">${esc(session.input.label)}${session.input.direct ? '<span class="tag">DIRECT · USB</span>' : ''}</div>` : ''}
     <div class="segmeter" id="mic-meter" aria-hidden="true">${'<i></i>'.repeat(24)}</div>
     ${extra}
-    <div class="hint">${ICONS.headphones}<span>${s.clickSound ? 'Use headphones for accurate timing.' : 'Silent metronome: follow the arrows and flash.'}</span></div>
+    <div class="hint">${ICONS.headphones}<span>${
+      session.input.direct
+        ? 'Direct guitar signal: no room noise or click bleed. Keep onboard effects off.'
+        : s.clickSound
+          ? 'Use headphones for accurate timing.'
+          : 'Silent metronome: follow the arrows and flash.'
+    }</span></div>
     <div class="small" style="margin-top:10px">${calLine}</div>`;
   $('#mic-retry')?.addEventListener('click', async () => {
     session.disconnect();

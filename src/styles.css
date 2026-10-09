@@ -458,3 +458,10 @@ table.formula td { padding: 3px 12px 3px 0; }
 .per-chord.changes td:first-child { width: auto; }
 .ok-text { color: var(--ok); }
 #pg-add { flex: 1; min-width: 0; }
+
+/* Toast (input device notices) */
+#toast { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: flex; align-items: center; gap: 10px; max-width: min(460px, calc(100vw - 32px)); padding: 12px 14px; background: var(--card-2); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); color: var(--ink); transform: translateY(20px); opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; }
+#toast.show { opacity: 1; transform: none; pointer-events: auto; }
+#toast > span { flex: 1; }
+.input-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--ink-2); }
+.input-badge .tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; padding: 1px 7px; border-radius: 999px; background: rgba(67, 214, 176, 0.15); color: var(--ok); }

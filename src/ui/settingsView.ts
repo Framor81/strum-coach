@@ -4,6 +4,9 @@ import { SCENARIOS } from '../dev/harness';
 import { app, ensureConnected, harnessMode, preview, save, session, visualNow } from '../app/state';
 import { $, $$, esc, ms } from './dom';
 import { switchHtml } from './widgets';
+import { cleanLabel, isGuitarInput, listableInputs } from '../core/inputDevice';
+import { listAudioInputs } from '../app/media';
+import { notify } from '../app/state';
 
 export function renderSettings(root: HTMLElement): void {
   const s = app.settings;
@@ -17,6 +20,7 @@ export function renderSettings(root: HTMLElement): void {
     <p class="page-sub">Saved in this browser.</p>
   </header>
   <div class="settings-grid" style="margin-top:22px">
+    <section class="card" id="st-input"></section>
     <section class="card">
       <div class="card-head"><h2>Metronome</h2></div>
       ${row('Click sound', 'Off = silent metronome. Follow the arrows and flash.', switchHtml('st-click', '', s.clickSound))}
@@ -108,6 +112,7 @@ export function renderSettings(root: HTMLElement): void {
       save();
       if (key === 'camera' && session.connected) session.disconnect();
     });
+  void renderInputCard();
   bindSwitch('st-click', 'clickSound');
   bindSwitch('st-and', 'clickOnAnd');
   bindSwitch('st-flash', 'flash');
@@ -183,4 +188,60 @@ export function updateSettingsLive(): void {
   const cur = preview.current(now);
   const beat = !!cur && (cur.kind === 'countin' || cur.pos % 2 === 0) && now - cur.time < 0.1;
   dot.classList.toggle('on', beat);
+}
+
+// ───────────────────────── Audio input ─────────────────────────
+
+/** Input picker: auto (a USB guitar when plugged in), or a specific mic/interface. */
+export async function renderInputCard(): Promise<void> {
+  const el = $('#st-input');
+  if (!el) return;
+  const s = app.settings;
+  const devices = harnessMode ? [] : listableInputs(await listAudioInputs());
+  if (!$('#st-input')) return;
+  const named = devices.some((d) => d.label);
+  const inUse = session.mic ? session.input : null;
+  const status = harnessMode
+    ? '<span class="muted">Test harness: virtual guitar.</span>'
+    : inUse
+      ? `<span class="input-badge">Using <b>${esc(inUse.label)}</b>${inUse.direct ? '<span class="tag">DIRECT · USB</span>' : ''}</span>${
+          inUse.why === 'chosen-missing' ? '<div class="note warn small">The input you chose isn’t connected, so the default mic is being used.</div>' : ''
+        }`
+      : '<span class="muted">Not connected yet. The input opens when you start practising.</span>';
+  el.innerHTML = `
+    <div class="card-head"><h2>Audio input</h2></div>
+    <div class="setting"><div><div>Listen to</div><div class="desc">Auto switches to a guitar plugged in over USB (e.g. Enya Nova Go) when it's detected, and back to the mic when it's unplugged.</div></div>
+      <select id="st-dev" ${harnessMode ? 'disabled' : ''} style="max-width:240px">
+        <option value="auto" ${s.inputDevice === 'auto' ? 'selected' : ''}>Auto (USB guitar if plugged in)</option>
+        ${devices
+          .map((d, i) => {
+            const label = d.label ? cleanLabel(d.label) : `Input ${i + 1}`;
+            return `<option value="${esc(d.deviceId)}" ${s.inputDevice === d.deviceId ? 'selected' : ''}>${esc(label)}${isGuitarInput(d.label) ? ' 🎸' : ''}</option>`;
+          })
+          .join('')}
+      </select></div>
+    <div style="margin-top:6px">${status}</div>
+    ${!named && !harnessMode ? '<div class="row" style="margin-top:10px"><button class="btn small" id="st-dev-allow">Show device names</button><span class="small muted">Chrome shows names after mic permission.</span></div>' : ''}
+    ${
+      inUse?.direct
+        ? `<ul class="notes-list small ink2">
+            <li>Turn the guitar's onboard reverb/chorus/delay <b>off</b> (or to a dry preset): effects smear strum attacks and can blur chords.</li>
+            <li>No mic means no room noise and no metronome bleed. Latency is estimated from what the browser reports rather than measured from the click, so if hits look consistently early or late, run the beep/flash sync check or adjust the timing offset.</li>
+            <li>The camera still works for strum direction and finger checks.</li>
+          </ul>`
+        : '<p class="small muted">Not seeing your guitar? Use a USB-C cable that carries data (many are charge-only), power the guitar on, and check that macOS lists it under System Settings → Sound → Input.</p>'
+    }`;
+  $('#st-dev')?.addEventListener('change', async (e) => {
+    const sel = e.target as HTMLSelectElement;
+    s.inputDevice = sel.value;
+    s.inputLabel = sel.value === 'auto' ? '' : (devices.find((d) => d.deviceId === sel.value)?.label ?? '');
+    save();
+    if (session.mic) await session.reopenInput();
+    notify();
+    void renderInputCard();
+  });
+  $('#st-dev-allow')?.addEventListener('click', async () => {
+    await ensureConnected(false);
+    void renderInputCard();
+  });
 }

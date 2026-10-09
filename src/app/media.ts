@@ -1,10 +1,54 @@
 import type { MotionSample } from '../core/motion';
+import { cleanLabel, isGuitarInput, pickInput, type InputPick } from '../core/inputDevice';
 
 export interface MediaResult {
   mic: MediaStream | null;
   micError: string | null;
   camera: MediaStream | null;
   cameraError: string | null;
+  /** Readable name of the audio input in use. */
+  inputLabel: string;
+  /** True when the input is a guitar's direct (USB) output rather than a microphone. */
+  direct: boolean;
+  inputWhy: InputPick['why'];
+}
+
+// Browser voice processing would suppress strum attacks and pump levels.
+const RAW_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+
+export async function listAudioInputs(): Promise<MediaDeviceInfo[]> {
+  try {
+    return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Open the audio input: the device chosen in settings, or in "auto" a USB guitar when one is plugged
+ * in, else the system default. Device names are only visible after permission, so auto opens the
+ * default first, then switches if a guitar is listed.
+ */
+async function openInput(pref: string, prefLabel: string): Promise<{ stream: MediaStream; why: InputPick['why'] }> {
+  const open = (deviceId?: string) => navigator.mediaDevices.getUserMedia({ audio: deviceId ? { ...RAW_AUDIO, deviceId: { exact: deviceId } } : RAW_AUDIO });
+  let stream = await open();
+  const pick = pickInput(await listAudioInputs(), pref, prefLabel);
+  const current = stream.getAudioTracks()[0]?.getSettings().deviceId;
+  if (pick.device && pick.device.deviceId !== current) {
+    try {
+      const other = await open(pick.device.deviceId);
+      stopStream(stream);
+      stream = other;
+    } catch {
+      return { stream, why: pref === 'auto' ? 'default' : 'chosen-missing' };
+    }
+  }
+  return { stream, why: pick.why };
+}
+
+export function describeInput(stream: MediaStream | null): { label: string; direct: boolean } {
+  const label = cleanLabel(stream?.getAudioTracks()[0]?.label ?? '');
+  return { label, direct: isGuitarInput(label) };
 }
 
 function explain(err: unknown, device: 'microphone' | 'camera'): string {
@@ -28,18 +72,18 @@ function explain(err: unknown, device: 'microphone' | 'camera'): string {
   }
 }
 
-export async function requestMedia(wantCamera: boolean): Promise<MediaResult> {
-  const res: MediaResult = { mic: null, micError: null, camera: null, cameraError: null };
+export async function requestMedia(wantCamera: boolean, inputPref = 'auto', inputPrefLabel = ''): Promise<MediaResult> {
+  const res: MediaResult = { mic: null, micError: null, camera: null, cameraError: null, inputLabel: '', direct: false, inputWhy: 'default' };
   if (!navigator.mediaDevices?.getUserMedia) {
     res.micError = 'This browser does not support microphone access here. Use desktop Chrome on https:// or http://localhost.';
     return res;
   }
   // Request separately so a missing/denied camera never blocks audio-only practice.
   try {
-    res.mic = await navigator.mediaDevices.getUserMedia({
-      // Browser voice processing would suppress strum attacks and pump levels.
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-    });
+    const r = await openInput(inputPref, inputPrefLabel);
+    res.mic = r.stream;
+    res.inputWhy = r.why;
+    Object.assign(res, (({ label, direct }) => ({ inputLabel: label, direct }))(describeInput(r.stream)));
   } catch (e) {
     res.micError = explain(e, 'microphone');
   }

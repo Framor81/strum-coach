@@ -24,6 +24,10 @@ export interface Settings {
   /** Arrow colours: down/up. */
   arrowPalette: 'green-red' | 'amber-blue';
   chords: ChordSettings;
+  /** Audio input: 'auto' (a USB guitar if plugged in, else the default mic) or a deviceId. */
+  inputDevice: string;
+  /** Label saved with a chosen device, to find it again if its id changes. */
+  inputLabel: string;
 }
 
 export interface ChordSettings {
@@ -68,6 +72,8 @@ const DEFAULTS: Settings = {
   mirror: true,
   arrowPalette: 'green-red',
   outputDelayMs: 0,
+  inputDevice: 'auto',
+  inputLabel: '',
   chords: {
     source: 'chosen',
     chosen: [...MY_LIST],
@@ -99,6 +105,8 @@ export function loadSettings(): Settings {
     if (!(s.clickPitch in CLICK_PITCHES)) s.clickPitch = DEFAULTS.clickPitch;
     s.outputDelayMs = clamp(Number(s.outputDelayMs) || 0, 0, 400);
     s.offsetMs = clamp(Number(s.offsetMs) || 0, -150, 250);
+    if (typeof s.inputDevice !== 'string' || !s.inputDevice) s.inputDevice = 'auto';
+    if (typeof s.inputLabel !== 'string') s.inputLabel = '';
     const ch = { ...structuredClone(DEFAULTS.chords), ...(s.chords ?? {}) };
     const valid = (ids: unknown) => (Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && CHORD_BY_ID.has(x)) : []);
     ch.chosen = valid(ch.chosen);

@@ -7,6 +7,7 @@ import { refreshPractice, renderPractice, updatePracticeLive } from './ui/practi
 import { flagsOf, renderSessions, stopReplay, updateSessionsLive } from './ui/sessionsView';
 import { renderSettings, updateSettingsLive } from './ui/settingsView';
 import { ICONS } from './ui/widgets';
+import { watchInputs } from './ui/inputWatch';
 
 const NAV: { view: View; label: string }[] = [
   { view: 'practice', label: 'Strumming' },
@@ -75,6 +76,7 @@ function frame() {
 applyTheme();
 go('practice');
 requestAnimationFrame(frame);
+watchInputs();
 
 // Exposed for automated verification in the dev harness only.
 if (harnessMode) (window as unknown as { __strum: unknown }).__strum = { app, session, preview, flagsOf };
