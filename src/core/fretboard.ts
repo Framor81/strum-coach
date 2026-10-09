@@ -132,33 +132,66 @@ function median(xs: number[]): number {
   return s[s.length >> 1];
 }
 
+/** One detected hand: 21 landmarks, and which hand it is if the tracker was confident. */
+export interface HandObs {
+  lm: Pt[];
+  hand?: 'left' | 'right';
+}
+
+/** Palm landmarks (wrist and the four knuckles) — steadier than fingertips for locating the hand. */
+const PALM = [0, 5, 9, 13, 17];
+/** The fretting hand's palm sits under the first frets; the strumming hand's is out by the body. */
+const MAX_PALM_FRET = 9;
+
 /**
- * Pick the fretting hand from several frames of detected hands: for each frame, the hand whose
- * fingertips fall most inside the calibrated fretboard area.
+ * Choose the fretting hand in one frame, or null. A hand qualifies only if its palm lies by the
+ * calibrated part of the neck (≤ fret 9, within a few string-widths of the strings) and ≥ 2 of its
+ * fingertips are on the fingerboard. Among qualifying hands, the one with more fingertips on the
+ * neck wins; the reported left/right label breaks ties. The strumming hand, whose palm
+ * is over the body, is never used.
  */
-export function frettingTips(frames: Pt[][][], cal: FretboardCalibration): { perFinger: Map<number, { fret: number; string: number }[]>; framesWithHand: number } {
+export function pickFrettingHand(hands: HandObs[], cal: FretboardCalibration, frettingHand: 'left' | 'right' = 'left'): HandObs | null {
+  const maps = fretboardMaps(cal);
+  let best: { h: HandObs; score: number } | null = null;
+  for (const h of hands) {
+    const palm = PALM.map((i) => h.lm[i]).filter(Boolean);
+    if (!palm.length) continue;
+    const c = maps.locate({ x: palm.reduce((a, p) => a + p.x, 0) / palm.length, y: palm.reduce((a, p) => a + p.y, 0) / palm.length });
+    if (!(c.u > -0.15 && c.fret <= MAX_PALM_FRET && c.string > -5 && c.string < 10)) continue;
+    let tips = 0;
+    for (const idx of Object.values(TIP_INDEX)) {
+      const p = h.lm[idx];
+      if (!p) continue;
+      const loc = maps.locate(p);
+      if (loc.u > -0.03 && loc.u < fretToU(8) && loc.string > -1 && loc.string < 6) tips++;
+    }
+    if (tips < 2) continue;
+    // Left/right is only a tie-break: palm position is the more reliable signal.
+    const score = tips + (h.hand === frettingHand ? 1 : h.hand ? -1 : 0);
+    if (!best || score > best.score) best = { h, score };
+  }
+  return best?.h ?? null;
+}
+
+/** Fingertip positions of the fretting hand over several frames. */
+export function frettingTips(
+  frames: HandObs[][],
+  cal: FretboardCalibration,
+  frettingHand: 'left' | 'right' = 'left',
+): { perFinger: Map<number, { fret: number; string: number }[]>; framesWithHand: number } {
   const maps = fretboardMaps(cal);
   const perFinger = new Map<number, { fret: number; string: number }[]>();
   let framesWithHand = 0;
   for (const hands of frames) {
-    let best: { score: number; tips: Map<number, { fret: number; string: number }> } | null = null;
-    for (const lm of hands) {
-      const tips = new Map<number, { fret: number; string: number }>();
-      let score = 0;
-      for (const [finger, idx] of Object.entries(TIP_INDEX)) {
-        const p = lm[idx];
-        if (!p) continue;
-        const loc = maps.locate(p);
-        tips.set(Number(finger), { fret: loc.fret, string: loc.string });
-        if (loc.u > -0.03 && loc.u < fretToU(8) && loc.string > -1 && loc.string < 6) score++;
-      }
-      if (!best || score > best.score) best = { score, tips };
-    }
-    if (!best || best.score < 2) continue; // no hand on the neck in this frame
+    const h = pickFrettingHand(hands, cal, frettingHand);
+    if (!h) continue;
     framesWithHand++;
-    for (const [finger, t] of best.tips) {
-      if (!perFinger.has(finger)) perFinger.set(finger, []);
-      perFinger.get(finger)!.push(t);
+    for (const [finger, idx] of Object.entries(TIP_INDEX)) {
+      const p = h.lm[idx];
+      if (!p) continue;
+      const loc = maps.locate(p);
+      if (!perFinger.has(Number(finger))) perFinger.set(Number(finger), []);
+      perFinger.get(Number(finger))!.push({ fret: loc.fret, string: loc.string });
     }
   }
   return { perFinger, framesWithHand };

@@ -3,7 +3,8 @@ import type { ChordJudgement } from '../core/chordModel';
 import { clamp } from '../core/timing';
 import { ChordListener, type ListenState } from '../app/chordListener';
 import { HandTracker } from '../app/handTracker';
-import { checkFingers, fretboardMaps, frettingTips, TIP_INDEX, type Pt, type VisualCheck } from '../core/fretboard';
+import { checkFingers, fretboardMaps, frettingTips, pickFrettingHand, TIP_INDEX, type HandObs, type Pt, type VisualCheck } from '../core/fretboard';
+import { PROGRESSIONS } from '../core/progressions';
 import { app, ensureConnected, harnessMode, save, session } from '../app/state';
 import { $, $$, esc } from './dom';
 import { chordDiagramSvg, fingerLegendHtml } from './chordDiagram';
@@ -37,7 +38,34 @@ const cs = {
   calibStep: null as number | null,
   calibPts: [] as Pt[],
   tracker: new HandTracker(),
+  /** Progression mode: position in the sequence and timing of chord changes. */
+  prog: freshProg(),
+  progStats: freshProgStats(),
 };
+
+type PassMark = 'ok' | 'retry' | 'skip' | null;
+function freshProg() {
+  return {
+    idx: -1,
+    /** Result per position in the current pass through the progression. */
+    marks: [] as PassMark[],
+    /** Wrong attempts on the current chord. */
+    wrongs: 0,
+    /** performance.now() of the last correct strum (0 = don't time the next change). */
+    lastCorrectAt: 0,
+    lastCorrectId: '',
+    /** performance.now() of the correct strum that started this pass (0 = not started). */
+    passStartAt: 0,
+    passClean: true,
+    /** The change that the last correct strum completed, for display. */
+    lastChange: null as { from: string; to: string; ms: number } | null,
+  };
+}
+function freshProgStats() {
+  return { loops: 0, cleanLoops: 0, bestLoopMs: 0, lastLoopMs: 0, changes: new Map<string, number[]>() };
+}
+/** Gaps longer than this are treated as a pause, not a slow change. */
+const MAX_CHANGE_MS = 15000;
 
 // ───────────────────────── All-time progress (adaptive practice) ─────────────────────────
 
@@ -75,8 +103,17 @@ function cfg() {
   return app.settings.chords;
 }
 
+function progChords(): ChordShape[] {
+  return cfg().progression.map((id) => CHORD_BY_ID.get(id)!).filter(Boolean);
+}
+
+function isProg(): boolean {
+  return cfg().mode === 'progression';
+}
+
 function rotation(): ChordShape[] {
   const c = cfg();
+  if (c.mode === 'progression') return [...new Set(progChords())];
   if (c.source === 'random') {
     if (cs.randomPick.length !== c.randomCount) rollRandom();
     return cs.randomPick.map((id) => CHORD_BY_ID.get(id)!);
@@ -100,7 +137,7 @@ export function renderChords(el: HTMLElement): void {
   root.innerHTML = `
   <header>
     <h1 class="page-title">Chord practice</h1>
-    <p class="page-sub">A chord appears. Strum it whenever you're ready. There's no timer, and it keeps going until you stop.</p>
+    <p class="page-sub" id="ch-sub">${subtitle()}</p>
   </header>
   <div class="chords-grid">
     <div class="chords-main">
@@ -122,6 +159,12 @@ export function renderChords(el: HTMLElement): void {
   renderHarness();
 }
 
+function subtitle(): string {
+  return isProg()
+    ? 'Play a progression in order. Strum each chord when you’re ready; it moves on when it hears the right one and times your changes.'
+    : 'A chord appears. Strum it whenever you’re ready. There’s no timer, and it keeps going until you stop.';
+}
+
 export function stopChords(): void {
   clearTimeout(cs.timer);
   cs.listener?.stop();
@@ -134,7 +177,7 @@ export function stopChords(): void {
 async function start() {
   cs.error = '';
   if (!rotation().length) {
-    cs.error = 'Pick at least one chord first.';
+    cs.error = isProg() ? 'Add at least one chord to the progression first.' : 'Pick at least one chord first.';
     renderStage();
     return;
   }
@@ -154,6 +197,7 @@ async function start() {
   });
   cs.listener.start();
   cs.running = true;
+  cs.prog = freshProg();
   nextChord();
 }
 
@@ -161,7 +205,20 @@ function nextChord() {
   clearTimeout(cs.timer);
   const rot = rotation();
   if (!rot.length) return;
-  if (cfg().order === 'in-order') {
+  if (isProg()) {
+    const seq = progChords();
+    const p = cs.prog;
+    // Moving on without a correct strum (the Next button) skips this position and pauses change timing.
+    if (p.idx >= 0 && p.marks[p.idx] == null) {
+      p.marks[p.idx] = 'skip';
+      p.lastCorrectAt = 0;
+      p.passClean = false;
+    }
+    p.idx = (p.idx + 1) % seq.length;
+    if (p.idx === 0) p.marks = seq.map(() => null);
+    p.wrongs = 0;
+    cs.current = seq[p.idx];
+  } else if (cfg().order === 'in-order') {
     cs.inOrderIdx = (cs.inOrderIdx + 1) % rot.length;
     cs.current = rot[cs.inOrderIdx];
   } else {
@@ -189,7 +246,7 @@ function onResult(j: ChordJudgement) {
   cs.visual = null;
   if (cfg().cameraCheck && fb && cs.tracker.state === 'ready') {
     const frames = cs.tracker.between(cs.heardAt - 300, cs.heardAt + 800).map((f) => f.hands);
-    const t = frettingTips(frames, fb);
+    const t = frettingTips(frames, fb, cfg().frettingHand);
     cs.visual = checkFingers(j.expected, t.perFinger, t.framesWithHand);
   }
   const st = cs.stats;
@@ -200,11 +257,54 @@ function onResult(j: ChordJudgement) {
   if (j.verdict === 'correct') st.best = Math.max(st.best, ++st.streak);
   else if (j.verdict === 'wrong') st.streak = 0;
   if (j.verdict !== 'unsure') cs.revealed = true;
+  if (isProg()) progResult(j);
   renderStage();
   renderStats();
-  if (j.verdict === 'correct' && cfg().autoAdvance) cs.timer = window.setTimeout(nextChord, 1600);
+  // In a progression the next chord is already shown as "up next", so move on almost at once.
+  if (j.verdict === 'correct' && isProg()) cs.timer = window.setTimeout(nextChord, 150);
+  else if (j.verdict === 'correct' && cfg().autoAdvance) cs.timer = window.setTimeout(nextChord, 1600);
   else cs.timer = window.setTimeout(() => cs.running && cs.current && cs.listener?.arm(cs.current), 700);
 }
+
+/** Progression bookkeeping: per-position marks, change times between chords, and loop times. */
+function progResult(j: ChordJudgement) {
+  const p = cs.prog;
+  const ps = cs.progStats;
+  if (j.verdict === 'wrong') {
+    p.wrongs++;
+    p.passClean = false;
+    return;
+  }
+  if (j.verdict !== 'correct') return;
+  const at = cs.heardAt;
+  p.lastChange = null;
+  p.marks[p.idx] = p.wrongs ? 'retry' : 'ok';
+  if (p.lastCorrectAt && at - p.lastCorrectAt < MAX_CHANGE_MS) {
+    const key = `${p.lastCorrectId}→${j.expected.id}`;
+    const list = ps.changes.get(key) ?? [];
+    list.push(at - p.lastCorrectAt);
+    ps.changes.set(key, list.slice(-20));
+    p.lastChange = { from: p.lastCorrectId, to: j.expected.id, ms: at - p.lastCorrectAt };
+  }
+  p.lastCorrectAt = at;
+  p.lastCorrectId = j.expected.id;
+  if (p.idx === 0) {
+    // Back at the first chord: the previous pass is complete.
+    if (p.passStartAt && at - p.passStartAt < MAX_CHANGE_MS * progChords().length) {
+      const ms = at - p.passStartAt;
+      ps.loops++;
+      ps.lastLoopMs = ms;
+      if (p.passClean) {
+        ps.cleanLoops++;
+        ps.bestLoopMs = ps.bestLoopMs ? Math.min(ps.bestLoopMs, ms) : ms;
+      }
+    }
+    p.passStartAt = at;
+    p.passClean = p.wrongs === 0;
+  }
+}
+
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 // ───────────────────────── Stage ─────────────────────────
 
@@ -217,21 +317,27 @@ function renderStage() {
     el.innerHTML = `
       <div class="ch-start">
         <div class="ch-preview">${rot.slice(0, 5).map((c) => `<div class="mini">${chordDiagramSvg(c, { size: 'sm' })}<span>${esc(c.name)}</span></div>`).join('')}</div>
-        <p class="ink2">${rot.length} chord${rot.length === 1 ? '' : 's'} in rotation${cfg().hideFingering ? ', fingering hidden' : ''}. The app asks for the microphone, then waits for each strum.</p>
+        <p class="ink2">${
+          isProg()
+            ? `Progression: ${progChords().map((c) => esc(c.name)).join(' → ') || 'empty'}`
+            : `${rot.length} chord${rot.length === 1 ? '' : 's'} in rotation`
+        }${cfg().hideFingering ? ', fingering hidden' : ''}. The app asks for the microphone, then waits for each strum.</p>
         ${cs.error ? `<div class="note err small">${esc(cs.error)}</div>` : ''}
-        <button class="btn primary big" id="ch-start">Start chord practice</button>
+        <button class="btn primary big" id="ch-start">${isProg() ? 'Start progression' : 'Start chord practice'}</button>
       </div>`;
     $('#ch-start').addEventListener('click', start);
     return;
   }
   const hidden = !cs.revealed;
+  const prog = isProg();
   el.innerHTML = `
     <div class="cs-top">
-      <span class="muted">Chord ${cs.number}</span>
+      <span class="muted">${prog ? `Chord ${cs.prog.idx + 1} of ${progChords().length} · pass ${cs.progStats.loops + 1}` : `Chord ${cs.number}`}</span>
       <span class="spacer"></span>
       ${cs.stats.streak >= 2 ? `<span class="streak">${cs.stats.streak} in a row</span>` : ''}
       <button class="btn small" id="ch-stop">Stop</button>
     </div>
+    ${prog ? progStripHtml() : ''}
     <div class="cs-body">
       <div class="cs-name">
         <div class="big-chord">${esc(ch.name)}</div>
@@ -239,13 +345,14 @@ function renderStage() {
         ${hidden ? '' : `<div class="tones">${ch.tones.join(' · ')}</div>`}
         <div class="cs-status" id="ch-status"></div>
         <div id="ch-result">${resultHtml()}</div>
+        ${prog ? upNextHtml() : ''}
       </div>
       <div class="cs-diagram ${hidden ? 'is-hidden' : ''}">
         ${hidden ? `<div class="hidden-diagram"><span>?</span><p>Fingering hidden.<br/>Play it from memory.</p><button class="btn small" id="ch-reveal">Show fingering</button></div>` : chordDiagramSvg(ch)}
       </div>
     </div>
     <div class="row cs-actions">
-      <button class="btn primary" id="ch-next">Next chord →</button>
+      <button class="btn ${prog ? '' : 'primary'}" id="ch-next">${prog ? 'Skip →' : 'Next chord →'}</button>
       <span class="spacer"></span>
       <div class="segmeter mini" id="ch-meter" aria-hidden="true">${'<i></i>'.repeat(16)}</div>
     </div>
@@ -260,6 +367,28 @@ function renderStage() {
     renderStage();
   });
   renderStatus();
+}
+
+function progStripHtml(): string {
+  const p = cs.prog;
+  return `<div class="prog-strip" aria-label="Progression">${progChords()
+    .map((c, i) => {
+      const m = p.marks[i];
+      const cls = i === p.idx ? 'now' : m ?? (i < p.idx ? 'skip' : 'todo');
+      const tip = m === 'ok' ? 'first try' : m === 'retry' ? 'after a retry' : m === 'skip' ? 'skipped' : '';
+      return `<span class="prog-step ${cls}" ${tip ? `title="${tip}"` : ''}>${esc(c.name)}${m === 'ok' ? ' ✓' : m === 'retry' ? ' ↻' : ''}</span>`;
+    })
+    .join('<span class="prog-arrow">→</span>')}</div>`;
+}
+
+function upNextHtml(): string {
+  const seq = progChords();
+  if (seq.length < 2) return '';
+  const next = seq[(cs.prog.idx + 1) % seq.length];
+  return `<div class="up-next">
+    <div><div class="k">Up next</div><div class="name">${esc(next.name)}</div></div>
+    ${cfg().hideFingering ? '' : chordDiagramSvg(next, { size: 'sm' })}
+  </div>`;
 }
 
 function renderStatus() {
@@ -296,17 +425,46 @@ function resultHtml(): string {
         v.verdict === 'match' ? '✓ ' : v.verdict === 'mismatch' ? '✗ ' : ''
       }${esc(v.summary)}</div>`
     : '';
-  return `${head}<p class="small ink2">${esc(j.reason)}</p>
+  const lc = isProg() && j.verdict === 'correct' ? cs.prog.lastChange : null;
+  const change = lc ? `<p class="change-time">Change ${esc(CHORD_BY_ID.get(lc.from)!.name)} → ${esc(CHORD_BY_ID.get(lc.to)!.name)}: <b>${secs(lc.ms)}</b></p>` : '';
+  return `${head}${change}<p class="small ink2">${esc(j.reason)}</p>
     <div class="note-chips" title="Notes the model heard (pitch classes)">${chips.join('')}</div>${j.verdict !== 'correct' ? quiet : ''}${close}${visual}`;
 }
 
 // ───────────────────────── Side cards ─────────────────────────
 
+const modeHtml = () => `<div class="seg mode-seg" id="ch-mode">
+    <button data-mode="single" aria-pressed="${!isProg()}">Single chords</button>
+    <button data-mode="progression" aria-pressed="${isProg()}">Progression</button>
+  </div>`;
+
+function bindMode() {
+  $$('#ch-mode button').forEach((b) =>
+    b.addEventListener('click', () => {
+      const mode = b.dataset.mode as 'single' | 'progression';
+      if (mode === cfg().mode) return;
+      cfg().mode = mode;
+      cs.pickerOpen = false;
+      save();
+      $('#ch-sub').textContent = subtitle();
+      renderRotation();
+      renderPicker();
+      renderStats();
+      if (cs.running) {
+        cs.prog = freshProg();
+        nextChord();
+      } else renderStage();
+    }),
+  );
+}
+
 function renderRotation() {
+  if (isProg()) return renderProgEditor();
   const el = $('#ch-rotation');
   const c = cfg();
   const rot = rotation();
   el.innerHTML = `
+    ${modeHtml()}
     <div class="card-head"><h2>Chords in rotation</h2></div>
     <div class="seg" id="ch-source">
       <button data-src="chosen" aria-pressed="${c.source === 'chosen'}">Pick chords</button>
@@ -327,6 +485,7 @@ function renderRotation() {
       <button data-ord="weak" aria-pressed="${c.order === 'weak'}" title="Chords you miss more often come up more often (uses your results across sessions)">Focus weak</button></div></div>
     <div class="setting"><div><div>Hide fingering</div><div class="desc">Play from memory; the diagram appears after you're graded.</div></div>${switchHtml('ch-hide', '', c.hideFingering)}</div>
     <div class="setting"><div><div>Auto-advance</div><div class="desc">Move on after a correct chord.</div></div>${switchHtml('ch-auto', '', c.autoAdvance)}</div>`;
+  bindMode();
   $$('#ch-source button').forEach((b) =>
     b.addEventListener('click', () => {
       c.source = b.dataset.src as 'chosen' | 'random';
@@ -380,6 +539,122 @@ function renderRotation() {
   });
 }
 
+/** Progression mode side card: presets, the sequence being edited, saved progressions. */
+function renderProgEditor() {
+  const el = $('#ch-rotation');
+  const c = cfg();
+  const seq = progChords();
+  const presetIdx = PROGRESSIONS.findIndex((p) => p.chords.join() === c.progression.join());
+  el.innerHTML = `
+    ${modeHtml()}
+    <div class="card-head"><h2>Progression</h2></div>
+    <label class="field"><span class="ink2 small">Start from a common progression</span>
+      <select id="pg-preset">
+        <option value="">${presetIdx < 0 ? 'Custom' : 'Choose…'}</option>
+        ${PROGRESSIONS.map((p, i) => `<option value="${i}" ${i === presetIdx ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+      </select>
+    </label>
+    ${presetIdx >= 0 && PROGRESSIONS[presetIdx].note ? `<p class="small muted">${esc(PROGRESSIONS[presetIdx].note!)}</p>` : ''}
+    <div class="prog-edit">${
+      seq
+        .map(
+          (ch, i) => `<span class="prog-chip"><span class="n">${i + 1}</span>${esc(ch.name)}${
+            i > 0 ? `<button data-left="${i}" aria-label="Move ${esc(ch.name)} earlier" title="Move earlier">←</button>` : ''
+          }<button class="x" data-rm="${i}" aria-label="Remove ${esc(ch.name)}">✕</button></span>`,
+        )
+        .join('') || '<span class="muted">Empty. Add chords below.</span>'
+    }</div>
+    <div class="row">
+      <select id="pg-add" aria-label="Chord to add">
+        ${GROUPS.map((g) => `<optgroup label="${esc(g)}">${CHORDS.filter((ch) => ch.group === g).map((ch) => `<option value="${ch.id}">${esc(ch.name)}</option>`).join('')}</optgroup>`).join('')}
+      </select>
+      <button class="btn small" id="pg-add-btn" ${seq.length >= 16 ? 'disabled' : ''}>Add</button>
+      <button class="btn small" id="pg-clear" ${seq.length ? '' : 'disabled'}>Clear</button>
+    </div>
+    <div class="sets">
+      <span class="ink2 small">Saved</span>
+      ${c.savedProgressions.map((sp, i) => `<span class="set-chip"><button data-pset="${i}" title="${esc(sp.ids.join(' → '))}">${esc(sp.name)}</button><button class="x" data-pdel="${i}" aria-label="Delete ${esc(sp.name)}">✕</button></span>`).join('') || '<span class="muted small">none yet</span>'}
+      <form id="pg-save" class="row"><input id="pg-name" placeholder="Name it, e.g. Indecisions verse" maxlength="40" /><button class="btn small" type="submit">Save</button></form>
+    </div>
+    <div class="setting"><div><div>Hide fingering</div><div class="desc">Play from memory; the diagram appears after you're graded.</div></div>${switchHtml('ch-hide', '', c.hideFingering)}</div>`;
+  bindMode();
+  const changed = () => {
+    cs.progStats = freshProgStats();
+    save();
+    renderProgEditor();
+    renderStats();
+    if (cs.running) {
+      cs.prog = freshProg();
+      if (progChords().length) nextChord();
+      else {
+        stopChords();
+        renderStage();
+      }
+    } else renderStage();
+  };
+  $('#pg-preset').addEventListener('change', (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    if (v === '') return;
+    c.progression = [...PROGRESSIONS[Number(v)].chords];
+    changed();
+  });
+  $('#pg-add-btn').addEventListener('click', () => {
+    if (c.progression.length >= 16) return;
+    c.progression = [...c.progression, ($('#pg-add') as HTMLSelectElement).value];
+    changed();
+  });
+  $('#pg-clear').addEventListener('click', () => {
+    c.progression = [];
+    changed();
+  });
+  $$('[data-rm]').forEach((b) =>
+    b.addEventListener('click', () => {
+      c.progression = c.progression.filter((_, i) => i !== Number(b.dataset.rm));
+      changed();
+    }),
+  );
+  $$('[data-left]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const i = Number(b.dataset.left);
+      const a = [...c.progression];
+      [a[i - 1], a[i]] = [a[i], a[i - 1]];
+      c.progression = a;
+      changed();
+    }),
+  );
+  $$('[data-pset]').forEach((b) =>
+    b.addEventListener('click', () => {
+      c.progression = [...c.savedProgressions[Number(b.dataset.pset)].ids];
+      changed();
+    }),
+  );
+  $$('[data-pdel]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const i = Number(b.dataset.pdel);
+      if (!confirm(`Delete the saved progression "${c.savedProgressions[i].name}"?`)) return;
+      c.savedProgressions.splice(i, 1);
+      save();
+      renderProgEditor();
+    }),
+  );
+  $('#pg-save').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = ($('#pg-name') as HTMLInputElement).value.trim();
+    if (!name || !c.progression.length) return;
+    const existing = c.savedProgressions.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (existing) existing.ids = [...c.progression];
+    else c.savedProgressions.push({ name, ids: [...c.progression] });
+    save();
+    renderProgEditor();
+  });
+  $('#ch-hide').addEventListener('change', (e) => {
+    c.hideFingering = (e.target as HTMLInputElement).checked;
+    save();
+    if (cs.running && !cs.last) cs.revealed = !c.hideFingering;
+    renderStage();
+  });
+}
+
 function renderStats() {
   const el = $('#ch-stats');
   const st = cs.stats;
@@ -400,18 +675,46 @@ function renderStats() {
             .map((r) => `<tr><td>${esc(CHORD_BY_ID.get(r.id)!.name)}</td><td><div class="bar"><i style="width:${Math.round(r.rate * 100)}%"></i></div></td><td class="num">${r.correct}/${r.correct + r.wrong}${r.unsure ? ` <span class="muted">(${r.unsure}?)</span>` : ''}</td></tr>`)
             .join('')}</tbody></table>`
         : '<p class="muted small">Results appear here as you play. "Not sure" attempts don\'t count against you.</p>'
-    }`;
+    }
+    ${isProg() ? progStatsHtml() : ''}`;
   $('#ch-reset')?.addEventListener('click', () => {
     cs.stats = { correct: 0, wrong: 0, unsure: 0, streak: 0, best: 0, per: new Map() };
+    cs.progStats = freshProgStats();
     renderStats();
   });
+}
+
+function progStatsHtml(): string {
+  const ps = cs.progStats;
+  const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+  const rows = [...ps.changes.entries()].map(([k, v]) => ({ k, avg: avg(v), n: v.length })).sort((a, b) => b.avg - a.avg);
+  const all = [...ps.changes.values()].flat();
+  const name = (id: string) => esc(CHORD_BY_ID.get(id)?.name ?? id);
+  return `
+    <h3 class="sub-head">Chord changes</h3>
+    <div class="ch-stats">
+      <div><div class="v">${all.length ? secs(avg(all)) : '–'}</div><div class="k">Avg change</div></div>
+      <div><div class="v teal">${ps.cleanLoops}<span class="muted small">/${ps.loops}</span></div><div class="k">Clean loops</div></div>
+      <div><div class="v amber">${ps.bestLoopMs ? secs(ps.bestLoopMs) : '–'}</div><div class="k">Best loop</div></div>
+    </div>
+    ${
+      rows.length
+        ? `<p class="small ink2">Slowest changes first. Time is from one correct strum to the next.</p>
+           <table class="per-chord changes"><tbody>${rows
+             .map((r) => {
+               const [a, b] = r.k.split('→');
+               return `<tr><td>${name(a)} → ${name(b)}</td><td class="num">${secs(r.avg)} <span class="muted">×${r.n}</span></td></tr>`;
+             })
+             .join('')}</tbody></table>`
+        : '<p class="muted small">Change times appear after your second correct chord. A clean loop is a full pass with every chord right first time.</p>'
+    }`;
 }
 
 // ───────────────────────── Chord picker ─────────────────────────
 
 function renderPicker() {
   const el = $('#ch-picker');
-  el.classList.toggle('hidden', !cs.pickerOpen || cfg().source !== 'chosen');
+  el.classList.toggle('hidden', !cs.pickerOpen || cfg().source !== 'chosen' || isProg());
   if (el.classList.contains('hidden')) return;
   const c = cfg();
   const sel = new Set(c.chosen);
@@ -544,13 +847,19 @@ function renderCamera() {
     <div class="setting"><div><div>Check fingers with the camera <span class="beta">beta</span></div><div class="desc">Adds a camera estimate of where your fingers are, next to the audio verdict. Grading still comes from the sound.</div></div>${switchHtml('ch-cam', '', c.cameraCheck)}</div>
     ${
       c.cameraCheck
-        ? `${tr.state === 'error' ? `<div class="note err small">${esc(tr.error)}</div>` : ''}
+        ? `<div class="setting"><div><div>Fretting hand</div><div class="desc">The hand on the neck. Your strumming hand is ignored.</div></div>
+             <div class="seg" id="ch-hand">
+               <button data-hand="left" aria-pressed="${c.frettingHand === 'left'}">Left</button>
+               <button data-hand="right" aria-pressed="${c.frettingHand === 'right'}">Right</button>
+             </div></div>
+           ${tr.state === 'error' ? `<div class="note err small">${esc(tr.error)}</div>` : ''}
            ${session.cameraError ? `<div class="note err small">${esc(session.cameraError)}</div>` : ''}
            ${
              live
                ? `<div class="cam fb-cam ${app.settings.mirror ? 'mirrored' : ''}" id="fb-cam">
                     <div class="mirror" id="fb-mirror"><canvas id="fb-overlay"></canvas></div>
                   </div>
+                  ${c.fretboard && cs.calibStep === null && tr.state === 'ready' ? '<div class="small" id="fb-hand"></div>' : ''}
                   <div class="small ${cs.calibStep !== null ? 'calib-step' : 'ink2'}" id="fb-help">${
                     cs.calibStep !== null
                       ? `Fretboard setup ${cs.calibStep + 1}/4: ${CALIB_STEPS[cs.calibStep]}`
@@ -576,6 +885,13 @@ function renderCamera() {
     else cs.tracker.stop();
     renderCamera();
   });
+  $$('#ch-hand button').forEach((b) =>
+    b.addEventListener('click', () => {
+      c.frettingHand = b.dataset.hand as 'left' | 'right';
+      save();
+      renderCamera();
+    }),
+  );
   $('#fb-setup')?.addEventListener('click', () => {
     cs.calibStep = 0;
     cs.calibPts = [];
@@ -674,18 +990,33 @@ function drawOverlay() {
     g.arc(p.x * W, p.y * H, 6, 0, Math.PI * 2);
     g.fill();
   }
+  // Only the fretting hand is drawn (and used for grading); the strumming hand is ignored.
   const fr = cs.tracker.latest();
-  if (fr && performance.now() - fr.at < 500) {
+  const hand = fr && performance.now() - fr.at < 500 ? frettingHandIn(fr.hands) : null;
+  if (hand) {
     const css = getComputedStyle(document.documentElement);
-    for (const hand of fr.hands) {
-      for (const [finger, idx] of Object.entries(TIP_INDEX)) {
-        const p = hand[idx];
-        if (!p) continue;
-        g.fillStyle = css.getPropertyValue(`--f${finger}`).trim() || '#fff';
-        g.beginPath();
-        g.arc(p.x * W, p.y * H, 5, 0, Math.PI * 2);
-        g.fill();
-      }
+    for (const [finger, idx] of Object.entries(TIP_INDEX)) {
+      const p = hand.lm[idx];
+      if (!p) continue;
+      g.fillStyle = css.getPropertyValue(`--f${finger}`).trim() || '#fff';
+      g.beginPath();
+      g.arc(p.x * W, p.y * H, 5, 0, Math.PI * 2);
+      g.fill();
     }
   }
+  const label = $('#fb-hand');
+  if (label) {
+    const text = hand ? '● Fretting hand found' : '○ Fretting hand not in view (frets 0–8 near the setup grid)';
+    if (label.textContent !== text) {
+      label.textContent = text;
+      label.className = `small ${hand ? 'ok-text' : 'muted'}`;
+    }
+  }
+}
+
+function frettingHandIn(hands: HandObs[]): HandObs | null {
+  const fb = cfg().fretboard;
+  if (fb) return pickFrettingHand(hands, fb, cfg().frettingHand);
+  // Before the fretboard is set up, all we can go on is MediaPipe's left/right label.
+  return hands.find((h) => h.hand === cfg().frettingHand) ?? null;
 }

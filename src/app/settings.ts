@@ -41,6 +41,14 @@ export interface ChordSettings {
   cameraCheck: boolean;
   /** Four tapped fretboard points (camera coordinates), or null until set up. */
   fretboard: FretboardCalibration | null;
+  /** The hand on the neck; the other (strumming) hand is ignored by the camera check. */
+  frettingHand: 'left' | 'right';
+  /** 'single' = one chord at a time; 'progression' = play a sequence of chords in order, looping. */
+  mode: 'single' | 'progression';
+  /** The progression being practised (chord ids, repeats allowed). */
+  progression: string[];
+  /** Named progressions you saved. */
+  savedProgressions: { name: string; ids: string[] }[];
 }
 
 export const BAR_CHOICES = [2, 4, 8, 12, 16];
@@ -70,6 +78,10 @@ const DEFAULTS: Settings = {
     sets: [{ name: 'My list', ids: [...MY_LIST] }],
     cameraCheck: false,
     fretboard: null,
+    frettingHand: 'left',
+    mode: 'single',
+    progression: ['G', 'D', 'Em', 'C'],
+    savedProgressions: [],
   },
 };
 
@@ -99,6 +111,13 @@ export function loadSettings(): Settings {
     const fb = ch.fretboard as FretboardCalibration | null;
     ch.fretboard = fb && okPt(fb.nutLow) && okPt(fb.nutHigh) && okPt(fb.fret5High) && okPt(fb.fret5Low) ? fb : null;
     ch.cameraCheck = !!ch.cameraCheck;
+    ch.frettingHand = ch.frettingHand === 'right' ? 'right' : 'left';
+    ch.mode = ch.mode === 'progression' ? 'progression' : 'single';
+    ch.progression = valid(ch.progression).slice(0, 16);
+    if (!ch.progression.length) ch.progression = [...DEFAULTS.chords.progression];
+    ch.savedProgressions = Array.isArray(ch.savedProgressions)
+      ? ch.savedProgressions.filter((x) => x && typeof x.name === 'string').map((x) => ({ name: x.name.slice(0, 40), ids: valid(x.ids).slice(0, 16) })).filter((x) => x.ids.length)
+      : [];
     s.chords = ch;
     return s;
   } catch {

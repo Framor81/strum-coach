@@ -31,3 +31,10 @@ describe('chord library', () => {
     expect(new Set(keys).size).toBe(CHORDS.length);
   });
 });
+
+import { PROGRESSIONS } from '../src/core/progressions';
+describe('progression presets', () => {
+  it('only use chords from the library', () => {
+    for (const p of PROGRESSIONS) for (const id of p.chords) expect(CHORD_BY_ID.has(id), `${p.id}: ${id}`).toBe(true);
+  });
+});

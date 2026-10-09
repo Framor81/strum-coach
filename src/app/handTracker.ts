@@ -1,4 +1,4 @@
-import type { Pt } from '../core/fretboard';
+import type { HandObs } from '../core/fretboard';
 
 // Hand tracking for the visual chord check, using MediaPipe's Hand Landmarker (Apache-2.0).
 // The WASM runtime is served from this app (public/mediapipe/wasm). The ~8 MB model is downloaded
@@ -12,11 +12,14 @@ const KEEP_S = 4;
 export interface HandFrame {
   /** performance.now() when the frame was analysed. */
   at: number;
-  /** One entry per detected hand: 21 landmarks in normalized, un-mirrored image coordinates. */
-  hands: Pt[][];
+  /** One entry per detected hand: 21 landmarks in normalized, un-mirrored image coordinates, plus which hand. */
+  hands: HandObs[];
 }
 
-type Landmarker = { detectForVideo(v: HTMLVideoElement, ts: number): { landmarks: { x: number; y: number }[][] }; close(): void };
+type Landmarker = {
+  detectForVideo(v: HTMLVideoElement, ts: number): { landmarks: { x: number; y: number }[][]; handedness?: { categoryName: string; score: number }[][] };
+  close(): void;
+};
 
 export class HandTracker {
   state: 'off' | 'loading' | 'ready' | 'error' = 'off';
@@ -62,7 +65,16 @@ export class HandTracker {
     const at = performance.now();
     try {
       const r = this.landmarker.detectForVideo(v, at);
-      this.frames.push({ at, hands: r.landmarks.map((h) => h.map((p) => ({ x: p.x, y: p.y }))) });
+      this.frames.push({
+        at,
+        hands: r.landmarks.map((h, i) => {
+          // MediaPipe labels handedness as if the image were mirrored (selfie view). We pass the
+          // camera's un-mirrored frames, so its "Left" is the player's actual right hand.
+          const label = r.handedness?.[i]?.[0];
+          const hand = label && label.score > 0.6 ? (label.categoryName === 'Left' ? 'right' : 'left') : undefined;
+          return { lm: h.map((p) => ({ x: p.x, y: p.y })), hand };
+        }),
+      });
     } catch {
       return;
     }

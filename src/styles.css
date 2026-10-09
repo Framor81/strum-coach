@@ -431,3 +431,30 @@ table.formula td { padding: 3px 12px 3px 0; }
 .visual-check { margin-top: 12px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-2); font-size: 0.92rem; color: var(--ink-2); }
 .visual-check.match { border-color: rgba(67, 214, 176, 0.5); }
 .visual-check.mismatch { border-color: rgba(255, 107, 107, 0.5); }
+
+/* Chord progression mode */
+.mode-seg { width: 100%; margin-bottom: 16px; }
+.mode-seg button { flex: 1; }
+.prog-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 4px; }
+.prog-step { font-family: var(--serif); font-size: 1.05rem; padding: 4px 12px; border-radius: 10px; border: 1px solid var(--line-2); color: var(--muted); }
+.prog-step.now { color: var(--ink); border-color: var(--accent); background: rgba(245, 178, 61, 0.12); }
+.prog-step.ok { color: var(--ok); border-color: rgba(67, 214, 176, 0.5); }
+.prog-step.retry { color: var(--late); border-color: rgba(245, 178, 61, 0.5); }
+.prog-step.skip { color: var(--muted); text-decoration: line-through; }
+.prog-arrow { color: var(--muted); font-size: 0.85rem; }
+.up-next { display: flex; align-items: center; gap: 14px; margin-top: 18px; padding: 10px 14px; border: 1px dashed var(--line-2); border-radius: 12px; width: fit-content; }
+.up-next .k { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.up-next .name { font-family: var(--serif); font-size: 1.6rem; }
+.change-time { margin: 6px 0 0; color: var(--ink-2); }
+.change-time b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.prog-edit { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
+.prog-chip { display: inline-flex; align-items: center; gap: 6px; font-family: var(--serif); font-size: 1.05rem; padding: 3px 4px 3px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line-2); }
+.prog-chip .n { font: 600 0.7rem system-ui, sans-serif; color: var(--muted); }
+.prog-chip button { font: inherit; font-size: 0.9rem; background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; }
+.prog-chip button:hover { color: var(--ink); }
+.field { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+#ch-rotation select { font: inherit; color: var(--ink); background: var(--card-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 6px 10px; max-width: 100%; }
+.sub-head { font-size: 1rem; margin: 18px 0 10px; color: var(--ink-2); }
+.per-chord.changes td:first-child { width: auto; }
+.ok-text { color: var(--ok); }
+#pg-add { flex: 1; min-width: 0; }

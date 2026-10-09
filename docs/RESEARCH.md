@@ -77,6 +77,7 @@ Two real takes (115 BPM, folk pattern, medium click, speakers), re-analysed with
 ## Learning tools
 
 ### 5. Chord changes drill: high
+- **Done (progression mode):** times every change from one recognised strum to the next, ranks the slowest transitions, and counts clean loops. Changes-per-minute history across days is still to do.
 - **The drill:** "One Minute Changes" means counting clean changes between two chords in 60 s, with a target of ~60. It's a widely used teaching method, but there are no controlled studies ([JustinGuitar](https://justinguitar.com/guitar-lessons/one-minute-changes-exercise-b1-110)).
 - **The plan:** the chord listener already hears each strum, so the app can count *recognised* changes per minute per pair and chart them over days.
 - **Forum advice to fold in:** short, spaced sessions, a light touch, and stop if it hurts.
@@ -106,7 +107,8 @@ Two real takes (115 BPM, folk pattern, medium click, speakers), re-analysed with
 - **Next:** store score summaries (not audio) in IndexedDB, showing trends per pattern and tempo, recurring late positions, and per-chord accuracy over weeks.
 
 ### 10. Song mode: later
-- A chord progression plus a strum pattern, with the chord changing every bar.
+- **Partly done:** progression mode plays a chord sequence untimed.
+- **Next:** add a strum pattern, with the chord changing every bar.
 - It reuses both graders: timing from the strum detector, chord identity from the chord model at each bar's first strum.
 
 ## Sources
