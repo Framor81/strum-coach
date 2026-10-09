@@ -3,6 +3,7 @@ import { MAX_BPM, MIN_BPM, clamp, lastAtOrBefore } from '../core/timing';
 import type { TakeRecord } from '../app/session';
 import { BAR_CHOICES } from '../app/settings';
 import { addTake, app, ensureConnected, go, latestTake, notify, preview, save, session, visualNow } from '../app/state';
+import { isDeadInput } from './inputWatch';
 import { $, $$, esc } from './dom';
 import { legendHtml, patternStripHtml, setStripPosition } from './patternStrip';
 import { flagsOf, disposeTake } from './sessionsView';
@@ -541,7 +542,7 @@ export function updatePracticeLive(): void {
     });
     const st = $('#mic-status');
     if (st) {
-      const [cls, txt] = micHold > 0.97 ? ['bad', 'Too loud'] : db > -45 ? ['ok', 'Signal good'] : ['', 'Quiet'];
+      const [cls, txt] = isDeadInput() ? ['bad', 'No signal from guitar'] : micHold > 0.97 ? ['bad', 'Too loud'] : db > -45 ? ['ok', 'Signal good'] : ['', 'Quiet'];
       const html = `<span class="dot ${cls}"></span>${txt}`;
       if (st.innerHTML !== html) st.innerHTML = html;
     }

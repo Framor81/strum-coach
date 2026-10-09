@@ -8,6 +8,47 @@ import { $, esc } from './dom';
 
 let known = new Set<string>();
 let toastTimer = 0;
+/** When the direct input started reading exact digital silence (0 = it isn't). */
+let zeroSince = 0;
+let warnedDead = false;
+
+/**
+ * A USB guitar can be connected yet send exact zeros (e.g. the Enya SP1 when its pickup/effects
+ * system is switched off: the USB chip runs on bus power but gets no audio). A real mic never
+ * reads exactly zero, so 2.5 s of it means "no signal", not "quiet room".
+ */
+export function isDeadInput(): boolean {
+  return zeroSince > 0 && performance.now() - zeroSince > 2500;
+}
+
+function watchSilence() {
+  window.setInterval(() => {
+    const live = !!session.mic && session.input.direct && session.engine.ready;
+    if (!live || session.engine.level > 0) {
+      zeroSince = 0;
+      if (live) warnedDead = false;
+      return;
+    }
+    zeroSince ||= performance.now();
+    if (!isDeadInput() || warnedDead) return;
+    warnedDead = true;
+    toast(
+      `<b>${esc(session.input.label)}</b> is connected but sending complete silence. Turn on the guitar's pickup/effects system (power button) and turn its volume up; check the battery.`,
+      {
+        label: 'Use the Mac mic',
+        run: async () => {
+          app.settings.inputDevice = 'default';
+          app.settings.inputLabel = '';
+          save();
+          if (await session.reopenInput()) toast(`Listening with <b>${esc(session.input.label)}</b>. Set Settings → Audio input back to Auto to use the guitar.`);
+          notify();
+        },
+      },
+      30000,
+    );
+    notify();
+  }, 250);
+}
 
 export function toast(html: string, action?: { label: string; run: () => void }, ms = 8000): void {
   let el = $('#toast') as HTMLElement | null;
@@ -31,6 +72,7 @@ export function toast(html: string, action?: { label: string; run: () => void },
 
 export function watchInputs(): void {
   if (harnessMode || !navigator.mediaDevices?.addEventListener) return;
+  watchSilence();
   void listAudioInputs().then((l) => (known = new Set(l.map((d) => d.deviceId))));
   navigator.mediaDevices.addEventListener('devicechange', () => void check());
   // The guitar may have been unplugged: in auto mode fall back to the default mic straight away.
