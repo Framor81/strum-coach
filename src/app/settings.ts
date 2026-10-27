@@ -28,6 +28,21 @@ export interface Settings {
   inputDevice: string;
   /** Label saved with a chosen device, to find it again if its id changes. */
   inputLabel: string;
+  listen: ListenSettings;
+}
+
+/** The Listen page: hear a typed strum pattern played over chords. */
+export interface ListenSettings {
+  /** Pattern as typed, e.g. "D D U U DU U DU U DU". */
+  pattern: string;
+  slotsPerBar: 8 | 16;
+  bpm: number;
+  /** Chords as typed, e.g. "A A Amaj7 Dmaj7 D7". */
+  chords: string;
+  /** Bars per chord; 0 = one full pass of the pattern. */
+  barsPerChord: number;
+  click: boolean;
+  guitarVolume: number;
 }
 
 export interface ChordSettings {
@@ -74,6 +89,7 @@ const DEFAULTS: Settings = {
   outputDelayMs: 0,
   inputDevice: 'auto',
   inputLabel: '',
+  listen: { pattern: 'D D U U DU U DU U DU', slotsPerBar: 8, bpm: 119, chords: 'A A Amaj7 Dmaj7 D7', barsPerChord: 0, click: true, guitarVolume: 0.9 },
   chords: {
     source: 'chosen',
     chosen: [...MY_LIST],
@@ -107,6 +123,15 @@ export function loadSettings(): Settings {
     s.offsetMs = clamp(Number(s.offsetMs) || 0, -150, 250);
     if (typeof s.inputDevice !== 'string' || !s.inputDevice) s.inputDevice = 'auto';
     if (typeof s.inputLabel !== 'string') s.inputLabel = '';
+    const ls = { ...structuredClone(DEFAULTS.listen), ...(s.listen ?? {}) };
+    ls.pattern = typeof ls.pattern === 'string' ? ls.pattern.slice(0, 120) : DEFAULTS.listen.pattern;
+    ls.chords = typeof ls.chords === 'string' ? ls.chords.slice(0, 200) : DEFAULTS.listen.chords;
+    ls.slotsPerBar = ls.slotsPerBar === 16 ? 16 : 8;
+    ls.bpm = clamp(Math.round(Number(ls.bpm)) || DEFAULTS.listen.bpm, MIN_BPM, MAX_BPM);
+    ls.barsPerChord = [0, 1, 2, 4].includes(ls.barsPerChord) ? ls.barsPerChord : 0;
+    ls.click = !!ls.click;
+    ls.guitarVolume = clamp(Number(ls.guitarVolume) || 0, 0, 1);
+    s.listen = ls;
     const ch = { ...structuredClone(DEFAULTS.chords), ...(s.chords ?? {}) };
     const valid = (ids: unknown) => (Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && CHORD_BY_ID.has(x)) : []);
     ch.chosen = valid(ch.chosen);

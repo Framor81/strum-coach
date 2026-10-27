@@ -13,22 +13,29 @@ const arrowSvg = (ghost: boolean) =>
  * palette colours (see --down/--up); ghost strokes are dashed outlines labelled "Ghost".
  * Editable strips toggle a position between strum and ghost on click.
  */
-export function patternStripHtml(strokes: Stroke[], opts: { editable?: boolean; id?: string; size?: 'lg' | 'md' } = {}): string {
+export function patternStripHtml(
+  strokes: Stroke[],
+  opts: { editable?: boolean; id?: string; size?: 'lg' | 'md' | 'sm'; labels?: readonly string[] } = {},
+): string {
+  const labels = opts.labels ?? COUNT_LABELS;
   const cells = strokes
     .map((s, i) => {
       const dir = i % 2 === 0 ? 'down' : 'up';
       const tag = opts.editable ? 'button' : 'div';
-      const aria = `${COUNT_LABELS[i] === '&' ? 'and' : COUNT_LABELS[i]}: ${dir}stroke, ${s === 'strum' ? 'strum' : 'ghost, don’t hit the strings'}`;
-      return `<${tag} class="cell ${s} ${dir} ${i % 2 ? 'and' : 'num'}" data-pos="${i}" ${
+      const word = labels[i] === '&' ? 'and' : labels[i];
+      const aria = `${word}: ${dir}stroke, ${s === 'strum' ? 'strum' : 'ghost, don’t hit the strings'}`;
+      const onBeat = /^\d/.test(labels[i]);
+      return `<${tag} class="cell ${s} ${dir} ${onBeat ? 'num' : 'and'}" data-pos="${i}" ${
         opts.editable ? `type="button" aria-pressed="${s === 'strum'}" title="Click to switch between strum and ghost"` : ''
       } aria-label="${aria}">
-        <span class="count">${COUNT_LABELS[i]}</span>
+        <span class="count">${labels[i]}</span>
         ${arrowSvg(s === 'ghost')}
         <span class="kind">${s === 'ghost' ? 'Ghost' : ''}</span>
       </${tag}>`;
     })
     .join('');
-  return `<div class="strip ${opts.size ?? 'lg'} ${opts.editable ? 'editable' : ''}" ${opts.id ? `id="${opts.id}"` : ''}>${cells}</div>`;
+  const cols = strokes.length === 8 ? '' : ` style="grid-template-columns: repeat(${strokes.length}, minmax(0, 1fr))"`;
+  return `<div class="strip ${opts.size ?? 'lg'} ${opts.editable ? 'editable' : ''}" ${opts.id ? `id="${opts.id}"` : ''}${cols}>${cells}</div>`;
 }
 
 export function legendHtml(): string {

@@ -125,3 +125,34 @@ export function pitchClassName(midi: number): string {
 export function chordLabel(ch: ChordShape): string {
   return ch.aliases.length ? `${ch.name} (${ch.aliases[0]})` : ch.name;
 }
+
+/**
+ * Find a chord by what someone typed: exact name or alias first ("AM7" is Amaj7, "Am" is A minor),
+ * then case-insensitive, then common spellings ("Amin", "Aminor", "Amaj", "A-").
+ */
+export function findChord(text: string): ChordShape | undefined {
+  const t = text.trim();
+  if (!t) return undefined;
+  const exact = CHORD_BY_ID.get(t) ?? CHORDS.find((c) => c.aliases.includes(t));
+  if (exact) return exact;
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/minor|min|-$/g, 'm')
+      .replace(/major7|maj7|Δ7?/g, 'maj7')
+      .replace(/major$|maj$/g, '');
+  const n = norm(t);
+  return CHORDS.find((c) => norm(c.id) === n || c.aliases.some((a) => norm(a) === n));
+}
+
+/** Parse a typed chord list ("A, A, Amaj7 Dmaj7 D7"). Unknown names are returned separately. */
+export function parseChordList(text: string): { chords: ChordShape[]; unknown: string[] } {
+  const chords: ChordShape[] = [];
+  const unknown: string[] = [];
+  for (const tok of text.split(/[\s,;|→>]+/).filter(Boolean)) {
+    const ch = findChord(tok);
+    if (ch) chords.push(ch);
+    else unknown.push(tok);
+  }
+  return { chords, unknown };
+}

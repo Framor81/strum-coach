@@ -465,3 +465,30 @@ table.formula td { padding: 3px 12px 3px 0; }
 #toast > span { flex: 1; }
 .input-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--ink-2); }
 .input-badge .tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; padding: 1px 7px; border-radius: 999px; background: rgba(67, 214, 176, 0.15); color: var(--ok); }
+
+/* Listen */
+.ls-top { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 16px; }
+.ls-chord .k, .ls-bar .k { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.ls-name { font-size: clamp(3rem, 7vw, 5.2rem); }
+.ls-next { color: var(--ink-2); margin-top: 6px; min-height: 1.4em; }
+.ls-diagram .chord-svg.sm { width: 110px; color: var(--ink); }
+.ls-bars { display: grid; gap: 12px; }
+.ls-bar .k { margin-bottom: 6px; }
+.strip.sm .cell { padding: 10px 2px 8px; gap: 4px; }
+.strip.sm .cell .count { font-size: 1.05rem; }
+.strip.sm .cell .arrow { width: 70%; max-width: 40px; }
+.strip.sm .cell .kind { display: none; }
+.ls-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 18px 0 6px; }
+.ls-tempo { display: inline-flex; align-items: center; gap: 8px; }
+.ls-tempo input { width: 64px; font: inherit; font-size: 1.2rem; font-variant-numeric: tabular-nums; color: var(--ink); text-align: center; background: transparent; border: 0; }
+.ls-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.ls-vol { display: inline-flex; align-items: center; gap: 8px; }
+.ls-vol input { width: 120px; }
+.ls-input { width: 100%; font: 600 1.15rem var(--mono, ui-monospace, monospace); letter-spacing: 0.06em; color: var(--ink); background: var(--card-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; }
+.ls-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ls-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; }
+.rot-chip.bad { color: var(--miss); border-color: rgba(255, 107, 107, 0.5); }
+.ls-help summary { cursor: pointer; margin-top: 10px; }
+.ls-help p { margin: 6px 0; }
+#ls-pattern select, #ls-chords select { font: inherit; color: var(--ink); background: var(--card-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 6px 10px; max-width: 100%; }
+#ls-read code { font-size: 0.95em; color: var(--ink); }

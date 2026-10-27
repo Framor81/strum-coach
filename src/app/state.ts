@@ -3,7 +3,7 @@ import { PreviewMetronome } from './preview';
 import { PracticeSession, type TakeRecord } from './session';
 import { loadSettings, saveSettings } from './settings';
 
-export type View = 'practice' | 'chords' | 'sessions' | 'patterns' | 'settings';
+export type View = 'practice' | 'chords' | 'listen' | 'sessions' | 'patterns' | 'settings';
 
 const params = new URLSearchParams(location.search);
 export const harnessMode = params.has('harness');

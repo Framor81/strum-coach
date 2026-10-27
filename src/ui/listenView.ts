@@ -1,0 +1,307 @@
+import { parseChordList, type ChordShape } from '../core/chords';
+import { PRESETS } from '../core/patterns';
+import { PROGRESSIONS } from '../core/progressions';
+import { renderStrumming, type RenderedStrumming } from '../core/strumRender';
+import { countLabels, parseStrumText, strumToText, type ParsedStrum, type SlotsPerBar } from '../core/strumText';
+import { clamp, MAX_BPM, MIN_BPM } from '../core/timing';
+import { StrumPlayer } from '../app/strumPlayer';
+import { app, save, session, visualNow } from '../app/state';
+import { chordDiagramSvg } from './chordDiagram';
+import { $, $$, esc } from './dom';
+import { legendHtml, patternStripHtml, setStripPosition } from './patternStrip';
+import { switchHtml } from './widgets';
+
+// "Listen": type a strum pattern and a chord list, and hear a guitar play it at your tempo, with
+// the arrows and chord following along. Nothing is recorded or graded here.
+
+const player = new StrumPlayer(session.engine);
+let rendered: RenderedStrumming | null = null;
+/** Settings the current render was made from, to know whether a change needs a restart. */
+let renderedKey = '';
+let rerenderTimer = 0;
+let lastChord = -2;
+
+function cfg() {
+  return app.settings.listen;
+}
+
+function parsed(): { strum: ParsedStrum; chords: ChordShape[]; unknownChords: string[] } {
+  const c = cfg();
+  const strum = parseStrumText(c.pattern, c.slotsPerBar);
+  const { chords, unknown } = parseChordList(c.chords);
+  return { strum, chords, unknownChords: unknown };
+}
+
+const vol = () => ({ guitar: cfg().guitarVolume, click: cfg().click ? app.settings.clickVolume * 0.8 : 0 });
+
+export function renderListen(el: HTMLElement): void {
+  el.innerHTML = `
+  <header>
+    <h1 class="page-title">Listen</h1>
+    <p class="page-sub">Hear how a strum pattern should sound over your chords, at your tempo. Type the pattern with D and U. Nothing is recorded here.</p>
+  </header>
+  <div class="chords-grid">
+    <div class="chords-main">
+      <section class="card" id="ls-stage"></section>
+    </div>
+    <aside class="chords-side">
+      <section class="card" id="ls-pattern"></section>
+      <section class="card" id="ls-chords"></section>
+    </aside>
+  </div>`;
+  renderStage();
+  renderPatternCard();
+  renderChordCard();
+}
+
+export function stopListen(): void {
+  clearTimeout(rerenderTimer);
+  player.stop();
+  lastChord = -2;
+}
+
+// ───────────────────────── Stage ─────────────────────────
+
+function renderStage() {
+  const el = $('#ls-stage');
+  if (!el) return;
+  const c = cfg();
+  const { strum, chords } = parsed();
+  const labels = countLabels(c.slotsPerBar);
+  const bars = Array.from({ length: strum.bars }, (_, b) => strum.slots.slice(b * c.slotsPerBar, (b + 1) * c.slotsPerBar));
+  const first = chords[0];
+  el.innerHTML = `
+    <div class="ls-top">
+      <div class="ls-chord">
+        <div class="k">${player.playing ? 'Now' : 'First chord'}</div>
+        <div class="big-chord ls-name" id="ls-now">${first ? esc(first.name) : '–'}</div>
+        <div class="ls-next" id="ls-next"></div>
+      </div>
+      <div class="ls-diagram" id="ls-diagram">${first ? chordDiagramSvg(first, { size: 'sm' }) : ''}</div>
+    </div>
+    <div class="ls-bars">
+      ${bars
+        .map(
+          (b, i) => `<div class="ls-bar">${strum.bars > 1 ? `<div class="k">Bar ${i + 1} of ${strum.bars}</div>` : ''}
+            ${patternStripHtml(b.map((m) => (m ? 'strum' : 'ghost')), { size: c.slotsPerBar === 16 ? 'sm' : 'md', labels, id: `ls-strip-${i}` })}</div>`,
+        )
+        .join('')}
+    </div>
+    ${legendHtml()}
+    <div class="ls-controls">
+      <button class="btn primary big" id="ls-play" ${chords.length && strum.strokes ? '' : 'disabled'}>${player.playing ? '■ Stop' : '▶ Play'}</button>
+      <div class="ls-tempo">
+        <span class="stepper"><button id="ls-bpm-dn" aria-label="Slower">−</button><input id="ls-bpm" type="number" min="${MIN_BPM}" max="${MAX_BPM}" value="${c.bpm}" aria-label="Tempo in BPM" /><button id="ls-bpm-up" aria-label="Faster">+</button></span>
+        <span class="ink2">BPM</span>
+      </div>
+      <label class="ls-toggle">${switchHtml('ls-click', '', c.click)}<span>Click</span></label>
+      <label class="ls-vol"><span class="ink2 small">Guitar</span><input type="range" id="ls-gvol" min="0" max="1" step="0.05" value="${c.guitarVolume}" /></label>
+    </div>
+    <div class="prog-strip" id="ls-prog">${chords.map((ch, i) => `<span class="prog-step todo" data-i="${i}">${esc(ch.name)}</span>`).join('<span class="prog-arrow">→</span>')}</div>
+    <p class="small muted" id="ls-summary">${summary()}</p>`;
+
+  $('#ls-play').addEventListener('click', togglePlay);
+  const setBpm = (v: number) => {
+    c.bpm = clamp(Math.round(v) || c.bpm, MIN_BPM, MAX_BPM);
+    ($('#ls-bpm') as HTMLInputElement).value = String(c.bpm);
+    save();
+    $('#ls-summary').textContent = summary();
+    scheduleRerender();
+  };
+  $('#ls-bpm-dn').addEventListener('click', () => setBpm(c.bpm - 1));
+  $('#ls-bpm-up').addEventListener('click', () => setBpm(c.bpm + 1));
+  $('#ls-bpm').addEventListener('change', (e) => setBpm(Number((e.target as HTMLInputElement).value)));
+  $('#ls-click').addEventListener('change', (e) => {
+    c.click = (e.target as HTMLInputElement).checked;
+    save();
+    player.setVolumes(vol());
+  });
+  $('#ls-gvol').addEventListener('input', (e) => {
+    c.guitarVolume = Number((e.target as HTMLInputElement).value);
+    save();
+    player.setVolumes(vol());
+  });
+}
+
+function summary(): string {
+  const c = cfg();
+  const { strum, chords } = parsed();
+  if (!strum.strokes) return 'Type a pattern with D (down) and U (up) to hear it.';
+  if (!chords.length) return 'Add at least one chord.';
+  const per = c.barsPerChord || strum.bars;
+  const barS = (4 * 60) / c.bpm;
+  return `${strum.strokes} strums over ${strum.bars} bar${strum.bars > 1 ? 's' : ''} · each chord lasts ${per} bar${per > 1 ? 's' : ''} (${(per * barS).toFixed(1)} s) · ${chords.length} chord${chords.length > 1 ? 's' : ''}, then it loops.`;
+}
+
+async function togglePlay() {
+  if (player.playing) {
+    stopListen();
+    renderStage();
+    return;
+  }
+  await start(0);
+  renderStage();
+}
+
+function key(): string {
+  const c = cfg();
+  return JSON.stringify([c.pattern, c.slotsPerBar, c.chords, c.barsPerChord]);
+}
+
+async function start(fraction: number) {
+  const c = cfg();
+  const { strum, chords } = parsed();
+  if (!chords.length || !strum.strokes) return;
+  await session.engine.init();
+  rendered = renderStrumming({ sampleRate: session.engine.ctx.sampleRate, slots: strum.slots, slotsPerBar: c.slotsPerBar, bpm: c.bpm, chords, barsPerChord: c.barsPerChord });
+  renderedKey = key();
+  lastChord = -2;
+  await player.play(rendered, vol(), fraction);
+}
+
+/** Re-render after an edit. A tempo-only change keeps your place; anything else starts over. */
+function scheduleRerender() {
+  clearTimeout(rerenderTimer);
+  if (!player.playing) return;
+  rerenderTimer = window.setTimeout(() => void start(key() === renderedKey ? player.fraction() : 0).then(renderStage), 250);
+}
+
+// ───────────────────────── Side cards ─────────────────────────
+
+function renderPatternCard() {
+  const el = $('#ls-pattern');
+  const c = cfg();
+  const { strum } = parsed();
+  el.innerHTML = `
+    <div class="card-head"><h2>Pattern</h2></div>
+    <input class="ls-input" id="ls-text" value="${esc(c.pattern)}" placeholder="e.g. D DU UDU" spellcheck="false" autocomplete="off" aria-label="Strum pattern" />
+    <div class="seg" id="ls-sub" style="margin-top:10px">
+      <button data-sub="8" aria-pressed="${c.slotsPerBar === 8}">Eighth notes</button>
+      <button data-sub="16" aria-pressed="${c.slotsPerBar === 16}">Sixteenths</button>
+    </div>
+    <p class="small ink2" id="ls-read">${readBack(strum)}</p>
+    <label class="field"><span class="ink2 small">Or start from a pattern</span>
+      <select id="ls-preset"><option value="">Choose…</option>
+        <option value="__strum">The Strumming page pattern</option>
+        ${PRESETS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
+      </select></label>
+    <details class="small ink2 ls-help"><summary>How to type a pattern</summary>
+      <p><b>D</b> = downstroke, <b>U</b> = upstroke. Your hand keeps moving down on the counts and up on the "&"s, so two Ds in a row automatically get a silent upstroke between them (a ghost), and two Us get a silent downstroke.</p>
+      <p><b>-</b> skips one position, <b>|</b> starts a new bar. Spaces don't matter. The arrows on the left show exactly how it was read.</p>
+    </details>`;
+  $('#ls-text').addEventListener('input', (e) => {
+    c.pattern = (e.target as HTMLInputElement).value;
+    save();
+    $('#ls-read').innerHTML = readBack(parsed().strum);
+    renderStage();
+    scheduleRerender();
+  });
+  $$('#ls-sub button').forEach((b) =>
+    b.addEventListener('click', () => {
+      c.slotsPerBar = Number(b.dataset.sub) as SlotsPerBar;
+      save();
+      renderPatternCard();
+      renderStage();
+      scheduleRerender();
+    }),
+  );
+  $('#ls-preset').addEventListener('change', (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    if (!v) return;
+    const strokes = v === '__strum' ? app.settings.strokes : PRESETS.find((p) => p.id === v)!.strokes;
+    c.pattern = strumToText(strokes.map((s, i) => (s === 'strum' ? (i % 2 ? 'U' : 'D') : null)), 8);
+    c.slotsPerBar = 8;
+    save();
+    renderPatternCard();
+    renderStage();
+    scheduleRerender();
+  });
+}
+
+function readBack(p: ParsedStrum): string {
+  if (!p.strokes) return '<span class="c-late">No D or U found yet.</span>';
+  const bad = p.unknown.length ? ` <span class="c-late">Ignored: ${esc(p.unknown.join(' '))}</span>` : '';
+  return `Read as <code>${esc(strumToText(p.slots, p.slotsPerBar))}</code> (– = ghost) · ${p.bars} bar${p.bars > 1 ? 's' : ''}.${bad}`;
+}
+
+function renderChordCard() {
+  const el = $('#ls-chords');
+  const c = cfg();
+  const { chords, unknownChords } = parsed();
+  el.innerHTML = `
+    <div class="card-head"><h2>Chords</h2></div>
+    <input class="ls-input" id="ls-chordtext" value="${esc(c.chords)}" placeholder="e.g. A Amaj7 Dmaj7 D7" spellcheck="false" autocomplete="off" aria-label="Chords in order" />
+    <div class="ls-chips" id="ls-chips">${chipsHtml(chords, unknownChords)}</div>
+    <div class="setting"><div><div>Each chord lasts</div></div>
+      <div class="seg" id="ls-per">
+        ${[
+          [0, 'The pattern'],
+          [1, '1 bar'],
+          [2, '2 bars'],
+          [4, '4 bars'],
+        ]
+          .map(([v, l]) => `<button data-per="${v}" aria-pressed="${c.barsPerChord === v}">${l}</button>`)
+          .join('')}
+      </div></div>
+    <label class="field"><span class="ink2 small">Or use a progression</span>
+      <select id="ls-prog-pick"><option value="">Choose…</option>
+        <option value="__chords">My Chords-tab progression</option>
+        ${PROGRESSIONS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
+      </select></label>`;
+  $('#ls-chordtext').addEventListener('input', (e) => {
+    c.chords = (e.target as HTMLInputElement).value;
+    save();
+    const p = parsed();
+    $('#ls-chips').innerHTML = chipsHtml(p.chords, p.unknownChords);
+    renderStage();
+    scheduleRerender();
+  });
+  $$('#ls-per button').forEach((b) =>
+    b.addEventListener('click', () => {
+      c.barsPerChord = Number(b.dataset.per);
+      save();
+      renderChordCard();
+      renderStage();
+      scheduleRerender();
+    }),
+  );
+  $('#ls-prog-pick').addEventListener('change', (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    if (!v) return;
+    c.chords = (v === '__chords' ? app.settings.chords.progression : PROGRESSIONS.find((p) => p.id === v)!.chords).join(' ');
+    save();
+    renderChordCard();
+    renderStage();
+    scheduleRerender();
+  });
+}
+
+function chipsHtml(chords: ChordShape[], unknown: string[]): string {
+  return (
+    chords.map((ch) => `<span class="rot-chip">${esc(ch.name)}</span>`).join('') +
+    unknown.map((u) => `<span class="rot-chip bad" title="Not in the chord library">${esc(u)}?</span>`).join('')
+  );
+}
+
+// ───────────────────────── Live ─────────────────────────
+
+export function updateListenLive(): void {
+  if (!player.playing || !rendered) return;
+  const e = player.current(visualNow());
+  const c = cfg();
+  const { chords } = parsed();
+  const per = c.slotsPerBar;
+  $$('.ls-bar .strip').forEach((strip, i) => {
+    const pos = e && Math.floor(e.slot / per) === i ? e.slot % per : -1;
+    setStripPosition(strip as HTMLElement, pos);
+  });
+  if (!e || e.chordIdx === lastChord) return;
+  lastChord = e.chordIdx;
+  const now = chords[e.chordIdx];
+  const next = chords[(e.chordIdx + 1) % chords.length];
+  if (!now) return;
+  $('#ls-now').textContent = now.name;
+  $('#ls-diagram').innerHTML = chordDiagramSvg(now, { size: 'sm' });
+  $('#ls-next').innerHTML = chords.length > 1 ? `Next: <b>${esc(next.name)}</b>` : '';
+  $$('#ls-prog .prog-step').forEach((s, i) => (s.className = `prog-step ${i === e.chordIdx ? 'now' : 'todo'}`));
+}

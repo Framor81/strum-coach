@@ -3,6 +3,7 @@ import { esc } from './dom';
 const svg = (body: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const ICONS = {
+  listen: svg('<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>'),
   practice: svg('<path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2M21 12h0"/>'),
   chords: svg('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 8h14M5 13h14M10 3v18M14 3v18"/><circle cx="10" cy="10.5" r="1.3" fill="currentColor"/><circle cx="14" cy="15.5" r="1.3" fill="currentColor"/>'),
   sessions: svg('<path d="M4 20V10M9 20V4M14 20v-7M19 20V8"/>'),

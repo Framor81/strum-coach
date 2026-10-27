@@ -38,3 +38,20 @@ describe('progression presets', () => {
     for (const p of PROGRESSIONS) for (const id of p.chords) expect(CHORD_BY_ID.has(id), `${p.id}: ${id}`).toBe(true);
   });
 });
+
+import { findChord, parseChordList } from '../src/core/chords';
+describe('typed chord names', () => {
+  it('understands names, aliases and common spellings', () => {
+    expect(findChord('AM7')?.id).toBe('Amaj7');
+    expect(findChord('Am')?.id).toBe('Am');
+    expect(findChord('Eminor')?.id).toBe('Em');
+    expect(findChord('emin')?.id).toBe('Em');
+    expect(findChord('dmaj7')?.id).toBe('Dmaj7');
+    expect(findChord('A#')?.id).toBe('Bb');
+  });
+  it('parses a list and reports unknown names', () => {
+    const r = parseChordList('A, A, Amaj7 Dmaj7 → D7 Zz9');
+    expect(r.chords.map((c) => c.id)).toEqual(['A', 'A', 'Amaj7', 'Dmaj7', 'D7']);
+    expect(r.unknown).toEqual(['Zz9']);
+  });
+});
