@@ -4,6 +4,12 @@
 // The hand moves on every position; only "strum" positions should make sound.
 
 export type Stroke = 'strum' | 'ghost';
+/**
+ * How an audible stroke is played, on top of its timing: an accent is hit harder; a slap ("x") is
+ * the strumming hand's palm or fingers hitting the strings for a percussive chop instead of a strum
+ * (always on a down position). For timing and grading both are ordinary strums.
+ */
+export type StrokeMark = 'accent' | 'slap' | null;
 export type Direction = 'down' | 'up';
 
 export const SLOTS_PER_BAR = 8;
@@ -32,6 +38,7 @@ export interface Pattern {
   id: string;
   name: string;
   strokes: Stroke[];
+  marks?: StrokeMark[];
   summary: string;
   focus: string;
 }
@@ -105,8 +112,36 @@ export function strokesEqual(a: Stroke[], b: Stroke[]): boolean {
   return a.length === b.length && a.every((s, i) => s === b[i]);
 }
 
-export function findPreset(strokes: Stroke[]): Pattern | undefined {
-  return PRESETS.find((p) => strokesEqual(p.strokes, strokes));
+/** Marks for a pattern, as long as its strokes; ghosts can't carry one, and slaps only sit on downs. */
+export function cleanMarks(strokes: Stroke[], marks: readonly (StrokeMark | undefined)[] = []): StrokeMark[] {
+  return strokes.map((s, i) => {
+    const m = marks[i] ?? null;
+    if (s === 'ghost' || (m === 'slap' && i % 2 === 1)) return null;
+    return m === 'accent' || m === 'slap' ? m : null;
+  });
+}
+
+export function findPreset(strokes: Stroke[], marks: readonly StrokeMark[] = []): Pattern | undefined {
+  const m = cleanMarks(strokes, marks);
+  return PRESETS.find((p) => strokesEqual(p.strokes, strokes) && cleanMarks(p.strokes, p.marks).every((x, i) => x === m[i]));
+}
+
+/**
+ * A pattern as letters, one group per beat: "D DU U DU", bars split by "|". "-" is a beat with
+ * both strokes ghosted, ">" marks an accent, "X" a slap.
+ */
+export function patternText(strokes: Stroke[], marks: readonly StrokeMark[] = []): string {
+  const m = cleanMarks(strokes, marks);
+  const bars: string[] = [];
+  for (let b = 0; b < strokes.length; b += SLOTS_PER_BAR) {
+    const beats: string[] = [];
+    for (let i = b; i < b + SLOTS_PER_BAR; i += 2) {
+      const one = (k: number, letter: string) => (strokes[k] === 'ghost' ? '' : `${m[k] === 'accent' ? '>' : ''}${m[k] === 'slap' ? 'X' : letter}`);
+      beats.push(one(i, 'D') + one(i + 1, 'U') || '-');
+    }
+    bars.push(beats.join(' '));
+  }
+  return bars.join(' | ');
 }
 
 /** Explanation for any pattern, including custom ones. */

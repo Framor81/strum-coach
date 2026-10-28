@@ -502,3 +502,21 @@ table.formula td { padding: 3px 12px 3px 0; }
 .dotchart.two-bar ~ .dot-labels { font-size: 0.75rem; }
 .dot-bars { display: grid; grid-template-columns: 1fr 1fr; text-align: center; color: var(--muted); font-size: 0.75rem; margin-top: 2px; }
 .strip.mini.two-bar .cell:nth-child(9) { border-left: 2px solid var(--line-2); }
+
+/* Accents and slaps */
+.strip .cell.accent .arrow { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--c) 70%, transparent)); transform-origin: center; }
+.strip .cell.accent.down .arrow { transform: scale(1.12); }
+.strip .cell.accent.up .arrow { transform: rotate(180deg) scale(1.12); }
+.strip .cell.accent .count::after { content: ' >'; color: var(--accent); font-weight: 800; }
+.strip .cell.accent .kind { color: var(--accent); font-weight: 600; }
+.strip .cell.slap { --c: #e9e3d4; }
+.strip .cell.slap .arrow.slap-x { color: var(--c); }
+.strip .cell.slap .kind { color: var(--ink); font-weight: 600; }
+.acc-badge { color: var(--accent); font-weight: 800; }
+.legend .slap-x { color: var(--ink); }
+.up-next-pattern { display: grid; gap: 8px; margin-top: 14px; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: 14px; }
+.up-next-pattern .k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.up-next-pattern code { font-size: 1.05rem; color: var(--ink); letter-spacing: 0.04em; }
+.up-next-pattern .strip.mini { max-width: 560px; }
+.strip.mini .cell .kind { display: none; }
+.strip.mini .cell.accent .count::after { content: '>'; font-size: 0.75em; margin-left: 1px; }

@@ -68,6 +68,8 @@ export function renderStrumming(opts: {
   bpm: number;
   chords: ChordShape[];
   barsPerChord: number;
+  /** Per pattern position: hit harder. */
+  accents?: readonly boolean[];
   tone?: GuitarTone;
   seed?: number;
 }): RenderedStrumming {
@@ -101,10 +103,18 @@ export function renderStrumming(opts: {
   const hits: Hit[][] = [[], [], [], [], [], []];
   const dampAt: number[][] = [[], [], [], [], [], []];
   let prevChord = -2;
+  const slaps: { at: number; level: number }[] = [];
   for (const e of events) {
     if (e.chordIdx !== prevChord && prevChord !== -2) for (const d of dampAt) d.push(Math.round(e.time * sr));
     prevChord = e.chordIdx;
     if (!e.mark || e.chordIdx < 0) continue;
+    if (e.mark === 'X') {
+      // A slap stops every string and makes a percussive thump instead of a chord.
+      const at = Math.round(e.time * sr);
+      for (const d of dampAt) d.push(at);
+      slaps.push({ at, level: 0.9 * (1 + 0.08 * rand()) });
+      continue;
+    }
     const ch = chords[e.chordIdx];
     const sounded = ch.frets.map((f, s) => (f === 'x' ? -1 : s)).filter((s) => s >= 0);
     const down = e.mark === 'D';
@@ -112,7 +122,8 @@ export function renderStrumming(opts: {
     const strings = down ? sounded : sounded.slice(-Math.min(sounded.length, 3 + (rand() > 0.3 ? 1 : 0))).reverse();
     const onBeatOne = e.slot % slotsPerBar === 0;
     // The electric is strummed lightly, the way mellow clean parts are played.
-    const base = Math.min(1, (down ? (onBeatOne ? 0.95 : 0.82) : 0.6) * (electric ? 0.85 : 1) * (1 + 0.08 * rand()));
+    const accented = opts.accents?.[e.slot] ?? false;
+    const base = Math.min(1, (down ? (onBeatOne ? 0.95 : 0.82) : 0.6) * (electric ? 0.85 : 1) * (accented ? 1.45 : 1) * (1 + 0.08 * rand()));
     // A harder strum crosses the strings faster: about 25 ms across six strings when gentle, 15 ms when hard.
     const spread = (down ? 0.0062 - 0.0032 * base : 0.0042) * (1 + 0.15 * rand());
     const pick = down ? 0.14 + 0.02 * rand() : 0.09 + 0.01 * rand();
@@ -148,6 +159,17 @@ export function renderStrumming(opts: {
       const scrape = pickScrape(sr, h.level * voice.pick, rand);
       for (let k = 0; k < scrape.length; k++) guitar[(h.at + k) % n] += scrape[k] * (electric ? 0.015 : 0.05);
     });
+  }
+  for (const sl of slaps) {
+    // Palm on the strings: a low thump from the body plus a short, dull burst of string noise.
+    const len = Math.round(0.09 * sr);
+    let lp = 0;
+    for (let k = 0; k < len; k++) {
+      const env = Math.exp(-k / (0.012 * sr));
+      lp = 0.85 * lp + 0.15 * rand();
+      const thump = Math.sin((2 * Math.PI * 95 * k) / sr) * Math.exp(-k / (0.03 * sr));
+      guitar[(sl.at + k) % n] += sl.level * (0.22 * thump + 0.5 * lp * env);
+    }
   }
   if (electric) cleanAmp(guitar, sr, voice.topHz);
   else {

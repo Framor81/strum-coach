@@ -1,4 +1,5 @@
 import { CHORD_BY_ID, MY_LIST } from '../core/chords';
+import { cleanMarks } from '../core/patterns';
 import type { FretboardCalibration } from '../core/fretboard';
 import { CLICK_PITCHES, type ClickPitch } from '../core/onsets';
 import { PRESETS, type Stroke } from '../core/patterns';
@@ -24,6 +25,12 @@ export interface Settings {
   /** Arrow colours: down/up. */
   arrowPalette: 'green-red' | 'amber-blue';
   chords: ChordSettings;
+  /** Accents and slaps for `strokes` (same length; null = a plain stroke). */
+  strokeMarks: import('../core/patterns').StrokeMark[];
+  /** Off = plain practice: the guide plays, nothing is recorded or scored. */
+  grading: boolean;
+  /** Random patterns: difficulty, and in plain practice how many bars before moving to the next (0 = when you choose). */
+  random: { difficulty: 'easy' | 'medium' | 'hard'; changeEvery: 0 | 4 | 8 };
   /** Audio input: 'auto' (a USB guitar if plugged in, else the default mic) or a deviceId. */
   inputDevice: string;
   /** Label saved with a chosen device, to find it again if its id changes. */
@@ -91,6 +98,9 @@ const DEFAULTS: Settings = {
   outputDelayMs: 0,
   inputDevice: 'auto',
   inputLabel: '',
+  strokeMarks: Array(8).fill(null),
+  grading: true,
+  random: { difficulty: 'easy', changeEvery: 4 },
   listen: { pattern: 'D D U U DU U DU U DU', slotsPerBar: 8, bpm: 119, chords: 'A A Amaj7 Dmaj7 D7', barsPerChord: 0, click: true, guitarVolume: 0.9, guitar: 'acoustic', brightness: 'warm' },
   chords: {
     source: 'chosen',
@@ -123,6 +133,13 @@ export function loadSettings(): Settings {
     if (!(s.clickPitch in CLICK_PITCHES)) s.clickPitch = DEFAULTS.clickPitch;
     s.outputDelayMs = clamp(Number(s.outputDelayMs) || 0, 0, 400);
     s.offsetMs = clamp(Number(s.offsetMs) || 0, -150, 250);
+    s.strokeMarks = cleanMarks(s.strokes, Array.isArray(s.strokeMarks) ? s.strokeMarks : []);
+    s.grading = s.grading !== false;
+    const rnd = (s.random ?? {}) as Partial<Settings['random']>;
+    s.random = {
+      difficulty: rnd.difficulty === 'medium' || rnd.difficulty === 'hard' ? rnd.difficulty : 'easy',
+      changeEvery: rnd.changeEvery === 0 || rnd.changeEvery === 8 ? rnd.changeEvery : 4,
+    };
     if (typeof s.inputDevice !== 'string' || !s.inputDevice) s.inputDevice = 'auto';
     if (typeof s.inputLabel !== 'string') s.inputLabel = '';
     const ls = { ...structuredClone(DEFAULTS.listen), ...(s.listen ?? {}) };

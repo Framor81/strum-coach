@@ -1,5 +1,5 @@
 import { parseChordList, type ChordShape } from '../core/chords';
-import { PRESETS } from '../core/patterns';
+import { PRESETS, type StrokeMark } from '../core/patterns';
 import { PROGRESSIONS } from '../core/progressions';
 import { renderStrumming, type RenderedStrumming } from '../core/strumRender';
 import { countLabels, parseStrumText, strumToText, type ParsedStrum, type SlotsPerBar } from '../core/strumText';
@@ -83,11 +83,11 @@ function renderStage() {
       ${bars
         .map(
           (b, i) => `<div class="ls-bar">${strum.bars > 1 ? `<div class="k">Bar ${i + 1} of ${strum.bars}</div>` : ''}
-            ${patternStripHtml(b.map((m) => (m ? 'strum' : 'ghost')), { size: c.slotsPerBar === 16 ? 'sm' : 'md', labels, id: `ls-strip-${i}` })}</div>`,
+            ${patternStripHtml(b.map((m) => (m ? 'strum' : 'ghost')), { size: c.slotsPerBar === 16 ? 'sm' : 'md', labels, id: `ls-strip-${i}`, marks: marksOf(strum).slice(i * c.slotsPerBar, (i + 1) * c.slotsPerBar) })}</div>`,
         )
         .join('')}
     </div>
-    ${legendHtml()}
+    ${legendHtml({ marks: marksOf(strum).some(Boolean) })}
     <div class="ls-controls">
       <button class="btn primary big" id="ls-play" ${chords.length && strum.strokes ? '' : 'disabled'}>${player.playing ? '■ Stop' : '▶ Play'}</button>
       <div class="ls-tempo">
@@ -173,7 +173,7 @@ async function start(fraction: number) {
   if (!chords.length || !strum.strokes) return;
   await session.engine.init();
   rendered = renderStrumming({
-    sampleRate: session.engine.ctx.sampleRate, slots: strum.slots, slotsPerBar: c.slotsPerBar, bpm: c.bpm, chords, barsPerChord: c.barsPerChord,
+    sampleRate: session.engine.ctx.sampleRate, slots: strum.slots, slotsPerBar: c.slotsPerBar, bpm: c.bpm, chords, barsPerChord: c.barsPerChord, accents: strum.accents,
     tone: { kind: c.guitar, brightness: c.brightness },
   });
   renderedKey = key();
@@ -210,6 +210,7 @@ function renderPatternCard() {
       </select></label>
     <details class="small ink2 ls-help"><summary>How to type a pattern</summary>
       <p><b>D</b> = downstroke, <b>U</b> = upstroke. Your hand keeps moving down on the counts and up on the "&"s, so two Ds in a row automatically get a silent upstroke between them (a ghost), and two Us get a silent downstroke.</p>
+      <p><b>X</b> is a slap (chop the strings with your strumming hand) on a down position, and <b>&gt;</b> before a letter is an accent (hit it harder), e.g. <code>D XU &gt;U DU</code>.</p>
       <p><b>-</b> skips one position, <b>|</b> starts a new bar. Spaces don't matter. The arrows on the left show exactly how it was read.</p>
     </details>`;
   $('#ls-text').addEventListener('input', (e) => {
@@ -234,8 +235,14 @@ function renderPatternCard() {
   $('#ls-preset').addEventListener('change', (e) => {
     const v = (e.target as HTMLSelectElement).value;
     if (!v) return;
-    const strokes = v === '__strum' ? app.settings.strokes : PRESETS.find((p) => p.id === v)!.strokes;
-    c.pattern = strumToText(strokes.map((s, i) => (s === 'strum' ? (i % 2 ? 'U' : 'D') : null)), 8);
+    const preset = PRESETS.find((p) => p.id === v);
+    const strokes = v === '__strum' ? app.settings.strokes : preset!.strokes;
+    const marks = v === '__strum' ? app.settings.strokeMarks : (preset!.marks ?? []);
+    c.pattern = strumToText(
+      strokes.map((s, i) => (s === 'ghost' ? null : marks[i] === 'slap' ? 'X' : i % 2 ? 'U' : 'D')),
+      8,
+      strokes.map((_, i) => marks[i] === 'accent'),
+    );
     c.slotsPerBar = 8;
     save();
     renderPatternCard();
@@ -261,16 +268,22 @@ function bindPractise() {
     if (!practisable(p)) return;
     stopListen();
     app.settings.strokes = p.slots.map((m) => (m ? 'strum' : 'ghost'));
+    app.settings.strokeMarks = marksOf(p);
     app.settings.bpm = cfg().bpm;
     save();
     go('practice');
   });
 }
 
+/** Accents and slaps of a typed pattern, as the arrow strips and the Strumming page use them. */
+function marksOf(p: ParsedStrum): StrokeMark[] {
+  return p.slots.map((m, i) => (m === 'X' ? 'slap' : m && p.accents[i] ? 'accent' : null));
+}
+
 function readBack(p: ParsedStrum): string {
   if (!p.strokes) return '<span class="c-late">No D or U found yet.</span>';
   const bad = p.unknown.length ? ` <span class="c-late">Ignored: ${esc(p.unknown.join(' '))}</span>` : '';
-  return `Read as <code>${esc(strumToText(p.slots, p.slotsPerBar))}</code> (– = ghost) · ${p.bars} bar${p.bars > 1 ? 's' : ''}.${bad}`;
+  return `Read as <code>${esc(strumToText(p.slots, p.slotsPerBar, p.accents))}</code> (– = ghost) · ${p.bars} bar${p.bars > 1 ? 's' : ''}.${bad}`;
 }
 
 function renderChordCard() {

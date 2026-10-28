@@ -34,3 +34,15 @@ describe('typed strum patterns', () => {
     expect(countLabels(16).slice(0, 5).join(' ')).toBe('1 e & a 2');
   });
 });
+
+describe('slaps and accents', () => {
+  it('X is a slap on a down position, > accents the next letter', () => {
+    const p = parseStrumText('D XU >U DU');
+    expect(strumToText(p.slots, 8, p.accents)).toBe('D-XU->UDU');
+    expect(p.slots[2]).toBe('X');
+    expect(p.accents[5]).toBe(true);
+    expect(p.accents.filter(Boolean)).toHaveLength(1);
+    // A slap after an up still lands on the next down.
+    expect(strumToText(parseStrumText('DU X').slots, 8)).toBe('DUX-----');
+  });
+});

@@ -1,4 +1,5 @@
-import { PRESETS, SLOTS_PER_BAR, describePattern, findPreset, patternBars, positionName } from '../core/patterns';
+import { PRESETS, SLOTS_PER_BAR, cleanMarks, describePattern, findPreset, patternBars, positionName, type Stroke, type StrokeMark } from '../core/patterns';
+import { DIFFICULTIES, generatePattern, type GeneratedPattern } from '../core/patternGen';
 import { strumToText } from '../core/strumText';
 import { MAX_BPM, MIN_BPM, clamp, lastAtOrBefore } from '../core/timing';
 import type { TakeRecord } from '../app/session';
@@ -6,7 +7,7 @@ import { BAR_CHOICES } from '../app/settings';
 import { addTake, app, ensureConnected, go, latestTake, notify, preview, save, session, visualNow } from '../app/state';
 import { isDeadInput } from './inputWatch';
 import { $, $$, esc } from './dom';
-import { legendHtml, patternStripsHtml, setPatternPosition } from './patternStrip';
+import { legendHtml, miniPatternHtml, patternStripsHtml, setPatternPosition } from './patternStrip';
 import { flagsOf, disposeTake } from './sessionsView';
 import { ICONS, switchHtml } from './widgets';
 
@@ -14,7 +15,7 @@ import { ICONS, switchHtml } from './widgets';
 
 export function renderPractice(root: HTMLElement): void {
   const s = app.settings;
-  const preset = findPreset(s.strokes);
+  const preset = findPreset(s.strokes, s.strokeMarks);
   root.innerHTML = `
   <div class="practice-grid">
     <div class="practice-main">
@@ -32,6 +33,11 @@ export function renderPractice(root: HTMLElement): void {
         </div>
         <div class="ctl"><span class="lbl">Length</span>
           <div class="seg" id="pr-len">${[1, 2].map((n) => `<button data-len="${n}" aria-pressed="${patternBars(s.strokes) === n}">${n} bar${n > 1 ? 's' : ''}</button>`).join('')}</div>
+        </div>
+        <div class="vsep"></div>
+        <div class="ctl"><span class="lbl">Random</span>
+          <div class="seg" id="pr-diff">${DIFFICULTIES.map((d) => `<button data-diff="${d}" aria-pressed="${s.random.difficulty === d}">${d[0].toUpperCase() + d.slice(1)}</button>`).join('')}</div>
+          <button class="btn small" id="pr-dice" title="A new random pattern at this difficulty">🎲 New</button>
         </div>
         <div class="vsep"></div>
         <div class="ctl"><span class="lbl">Tempo</span>
@@ -57,9 +63,10 @@ export function renderPractice(root: HTMLElement): void {
         </div>
         <div style="position:relative">
           <div id="pr-strip-wrap"></div>
+          <div id="pr-next"></div>
           <div class="countin-overlay hidden" id="pr-count"><div class="n"></div><div class="t"></div></div>
         </div>
-        <div class="stage-foot">${legendHtml()}<button class="btn link small" id="pr-hear" title="Open this pattern on the Listen page to hear it played over chords">Hear it on guitar →</button></div>
+        <div class="stage-foot"><span id="pr-legend"></span><button class="btn link small" id="pr-hear" title="Open this pattern on the Listen page to hear it played over chords">Hear it on guitar →</button></div>
       </section>
 
       <div class="actions" id="pr-actions"></div>
@@ -79,16 +86,87 @@ export function renderPractice(root: HTMLElement): void {
   refreshPractice();
 }
 
+// ───────────────────────── Random patterns ─────────────────────────
+
+/** Random mode: the pattern after this one (shown as "Up next"), or null when you picked your own. */
+let upNext: GeneratedPattern | null = null;
+/** Bar at which plain practice last moved on to the next pattern (so it happens once per boundary). */
+let advancedAtBar = -1;
+
+function setPattern(strokes: Stroke[], marks: readonly StrokeMark[] = []) {
+  app.settings.strokes = [...strokes];
+  app.settings.strokeMarks = cleanMarks(strokes, marks);
+  save();
+  renderStrip();
+  syncPatternSelect();
+}
+
+/** A fresh random pattern now, and another one queued as "up next". */
+function rollRandom() {
+  const d = app.settings.random.difficulty;
+  const now = generatePattern(d);
+  upNext = generatePattern(d, Math.random, now.text);
+  setPattern(now.strokes, now.marks);
+}
+
+/** Move on to the queued pattern and queue another. */
+function useNext() {
+  if (!upNext) return;
+  const now = upNext;
+  upNext = generatePattern(app.settings.random.difficulty, Math.random, now.text);
+  setPattern(now.strokes, now.marks);
+}
+
+function renderNext() {
+  const el = $('#pr-next');
+  if (!el) return;
+  if (!upNext) {
+    el.innerHTML = '';
+    return;
+  }
+  const s = app.settings;
+  const auto = !s.grading && s.random.changeEvery > 0;
+  el.innerHTML = `<div class="up-next-pattern">
+      <div class="k">Up next <span class="muted">· ${upNext.difficulty}</span></div>
+      <code>${esc(upNext.text)}</code>
+      ${miniPatternHtml(upNext.strokes, upNext.marks)}
+      <div class="row">
+        <button class="btn small" id="pr-use-next">Use it now →</button>
+        ${
+          s.grading
+            ? '<span class="small muted">Record this one, then move on when you’re ready.</span>'
+            : `<span class="small ink2">Change every</span><div class="seg" id="pr-every">${[4, 8, 0]
+                .map((n) => `<button data-every="${n}" aria-pressed="${s.random.changeEvery === n}">${n ? `${n} bars` : 'Manual'}</button>`)
+                .join('')}</div>${auto ? '<span class="small muted" id="pr-next-in"></span>' : ''}`
+        }
+      </div>
+    </div>`;
+  $('#pr-use-next').addEventListener('click', () => !app.inTake && !app.calibrating && useNext());
+  $$('#pr-every button').forEach((b) =>
+    b.addEventListener('click', () => {
+      s.random.changeEvery = Number(b.dataset.every) as 0 | 4 | 8;
+      save();
+      renderNext();
+    }),
+  );
+}
+
 function renderStrip() {
   const st = app.settings.strokes;
+  const marks = app.settings.strokeMarks;
   const pb = patternBars(st);
   // One strip per pattern bar; a 2-bar pattern uses slightly smaller arrows so both fit.
-  $('#pr-strip-wrap').innerHTML = patternStripsHtml(st, { idPrefix: 'pr-strip', editable: true });
+  $('#pr-strip-wrap').innerHTML = patternStripsHtml(st, { idPrefix: 'pr-strip', editable: true, marks });
+  $('#pr-legend').innerHTML = legendHtml({ marks: marks.some(Boolean) });
+  renderNext();
   $$('#pr-strip-wrap .cell').forEach((c) =>
     c.addEventListener('click', () => {
       if (app.inTake || app.calibrating) return;
       const i = Number(c.dataset.index);
       app.settings.strokes[i] = app.settings.strokes[i] === 'strum' ? 'ghost' : 'strum';
+      // Clicking a position makes it a plain strum or a ghost (dropping any accent or slap).
+      app.settings.strokeMarks[i] = null;
+      upNext = null;
       save();
       renderStrip();
       syncPatternSelect();
@@ -101,7 +179,7 @@ function renderStrip() {
 
 function syncPatternSelect() {
   const sel = $('#pr-pattern') as HTMLSelectElement;
-  const preset = findPreset(app.settings.strokes);
+  const preset = findPreset(app.settings.strokes, app.settings.strokeMarks);
   if (!preset && !sel.querySelector('option[value="custom"]')) sel.insertAdjacentHTML('beforeend', '<option value="custom">Custom</option>');
   sel.value = preset?.id ?? 'custom';
 }
@@ -115,15 +193,27 @@ function bindControls() {
       const n = Number(b.dataset.len);
       if (n === patternBars(s.strokes)) return;
       const first = s.strokes.slice(0, SLOTS_PER_BAR);
-      s.strokes = n === 2 ? [...first, ...first] : first;
-      save();
-      renderStrip();
-      syncPatternSelect();
+      const firstMarks = s.strokeMarks.slice(0, SLOTS_PER_BAR);
+      upNext = null;
+      setPattern(n === 2 ? [...first, ...first] : first, n === 2 ? [...firstMarks, ...firstMarks] : firstMarks);
     }),
   );
+  $$('#pr-diff button').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (app.inTake || app.calibrating) return;
+      s.random.difficulty = b.dataset.diff as typeof s.random.difficulty;
+      $$('#pr-diff button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      rollRandom();
+    }),
+  );
+  $('#pr-dice').addEventListener('click', () => !app.inTake && !app.calibrating && rollRandom());
   $('#pr-hear').addEventListener('click', () => {
     if (app.inTake || app.calibrating) return;
-    app.settings.listen.pattern = strumToText(s.strokes.map((x, i) => (x === 'strum' ? (i % 2 ? 'U' : 'D') : null)), 8);
+    app.settings.listen.pattern = strumToText(
+      s.strokes.map((x, i) => (x === 'ghost' ? null : s.strokeMarks[i] === 'slap' ? 'X' : i % 2 ? 'U' : 'D')),
+      8,
+      s.strokes.map((_, i) => s.strokeMarks[i] === 'accent'),
+    );
     app.settings.listen.slotsPerBar = 8;
     app.settings.listen.bpm = s.bpm;
     save();
@@ -132,9 +222,8 @@ function bindControls() {
   $('#pr-pattern').addEventListener('change', (e) => {
     const p = PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value);
     if (!p) return;
-    s.strokes = [...p.strokes];
-    save();
-    renderStrip();
+    upNext = null;
+    setPattern(p.strokes, p.marks);
     $('#pr-pattern option[value="custom"]')?.remove();
   });
   const setBpm = (v: number) => {
@@ -159,8 +248,8 @@ export function refreshPractice(): void {
   renderMic();
   renderLastTake();
   const busy = app.inTake || app.calibrating;
-  ['#pr-pattern', '#bpm', '#bpm-dn', '#bpm-up', '#pr-bars', '#pr-hear'].forEach((sel) => (($(sel) as HTMLInputElement).disabled = busy));
-  $$('#pr-len button').forEach((b) => ((b as HTMLButtonElement).disabled = busy));
+  ['#pr-pattern', '#bpm', '#bpm-dn', '#bpm-up', '#pr-bars', '#pr-hear', '#pr-dice'].forEach((sel) => (($(sel) as HTMLInputElement).disabled = busy));
+  $$('#pr-len button, #pr-diff button').forEach((b) => ((b as HTMLButtonElement).disabled = busy));
 }
 
 function setMsg(html: string) {
@@ -182,6 +271,11 @@ function renderActions() {
     secondary = `<span class="muted">Just play. Feedback appears after the take.</span>`;
   } else if (app.calibrating) {
     primary = `<button class="btn big" id="pr-cancel">Cancel calibration</button>`;
+  } else if (!s.grading) {
+    // Plain practice: the guide plays (with a count-in); nothing is recorded or scored.
+    const label = preview.state === 'running' ? '❚❚&nbsp; Pause' : preview.state === 'paused' ? '▶&nbsp; Resume' : '▶&nbsp; Start practice';
+    primary = `<button class="btn primary big" id="pr-preview" title="Play along with the guide. Nothing is recorded or graded.">${label}</button>`;
+    secondary = preview.state !== 'stopped' ? '<button class="btn small" id="pr-reset" title="Back to bar 1">↺ Reset</button>' : '<span class="muted">Grading is off: just play along.</span>';
   } else {
     primary = `<button class="btn primary big" id="pr-start"><span class="ic-dot"></span>Start take</button>`;
     const label = preview.state === 'running' ? '❚❚&nbsp; Pause' : preview.state === 'paused' ? '▶&nbsp; Resume' : '▶&nbsp; Preview';
@@ -189,7 +283,14 @@ function renderActions() {
       preview.state !== 'stopped' ? '<button class="btn small" id="pr-reset" title="Reset preview to bar 1">↺ Reset</button>' : ''
     }`;
   }
-  el.innerHTML = `${primary}${secondary}<div class="vsep"></div>${switchHtml('pr-click', 'Click sound', s.clickSound)}${switchHtml('pr-flash', 'Visual flash', s.flash)}`;
+  el.innerHTML = `${primary}${secondary}<div class="vsep"></div>${switchHtml('pr-grading', 'Grading', s.grading)}${switchHtml('pr-click', 'Click sound', s.clickSound)}${switchHtml('pr-flash', 'Visual flash', s.flash)}`;
+  ($('#pr-grading') as HTMLInputElement).disabled = app.inTake || app.calibrating || app.connecting;
+  $('#pr-grading').addEventListener('change', (e) => {
+    s.grading = (e.target as HTMLInputElement).checked;
+    save();
+    renderActions();
+    renderNext();
+  });
   $('#pr-flash').addEventListener('change', (e) => {
     s.flash = (e.target as HTMLInputElement).checked;
     save();
@@ -204,6 +305,7 @@ function renderActions() {
   });
   $('#pr-reset')?.addEventListener('click', () => {
     preview.reset();
+    advancedAtBar = -1;
     resetLive();
     renderActions();
   });
@@ -526,6 +628,24 @@ let lastMotion = 0;
 
 const setStrips = (bar: number, pos: number) => setPatternPosition($('#pr-strip-wrap'), bar, pos);
 
+/**
+ * Plain practice with a random pattern queued: move on to it every N bars, exactly on a bar line
+ * (N is even, so a 2-bar pattern always starts on its first bar), and count down to it.
+ */
+function autoAdvance(bar: number, pos: number) {
+  const s = app.settings;
+  const every = s.random.changeEvery;
+  if (!upNext || s.grading || !every) return;
+  if (pos === 0 && bar > 0 && bar % every === 0 && advancedAtBar !== bar) {
+    advancedAtBar = bar;
+    useNext();
+  }
+  const left = every - (bar % every);
+  const el = $('#pr-next-in');
+  const text = left === 1 ? 'next pattern after this bar' : `next pattern in ${left} bars`;
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
 function resetLive() {
   const bar = $('#pr-bar');
   if (bar) bar.textContent = 'Ready';
@@ -669,7 +789,8 @@ export function updatePracticeLive(): void {
     applyFlash(stage, now - cur.time < 0.09, cur.pos === 0);
   } else {
     showOverlay(null);
-    setText('#pr-bar', `Preview · bar ${cur.bar + 1}`);
+    autoAdvance(cur.bar, cur.pos);
+    setText('#pr-bar', app.settings.grading ? `Preview · bar ${cur.bar + 1}` : `Bar ${cur.bar + 1}`);
     setStrips(cur.bar, cur.pos);
     setBeat(Math.floor(cur.pos / 2));
     applyFlash(stage, cur.pos % 2 === 0 && now - cur.time < 0.09, cur.pos === 0);

@@ -1,4 +1,4 @@
-import { PRESETS, SLOTS_PER_BAR, describePattern, findPreset, patternBars } from '../core/patterns';
+import { PRESETS, SLOTS_PER_BAR, cleanMarks, describePattern, findPreset, patternBars } from '../core/patterns';
 import { app, go, preview, save, session, visualNow } from '../app/state';
 import { $, $$, esc } from './dom';
 import { legendHtml, miniPatternHtml, patternStripsHtml, setPatternPosition } from './patternStrip';
@@ -29,7 +29,7 @@ export function renderPatterns(root: HTMLElement): void {
       <div class="stack" id="pt-presets">
         ${PRESETS.map(
           (p) => `<button class="btn" data-preset="${p.id}" style="width:100%;justify-content:space-between;flex-wrap:wrap">
-            <span>${esc(p.name)}</span>${miniPatternHtml(p.strokes)}
+            <span>${esc(p.name)}</span>${miniPatternHtml(p.strokes, p.marks)}
           </button>`,
         ).join('')}
       </div>
@@ -38,7 +38,9 @@ export function renderPatterns(root: HTMLElement): void {
   drawEditor();
   $$('#pt-presets [data-preset]').forEach((b) =>
     b.addEventListener('click', () => {
-      app.settings.strokes = [...PRESETS.find((p) => p.id === b.dataset.preset)!.strokes];
+      const p = PRESETS.find((x) => x.id === b.dataset.preset)!;
+      app.settings.strokes = [...p.strokes];
+      app.settings.strokeMarks = cleanMarks(p.strokes, p.marks);
       save();
       drawEditor();
     }),
@@ -48,7 +50,9 @@ export function renderPatterns(root: HTMLElement): void {
       const n = Number(b.dataset.len);
       if (n === patternBars(app.settings.strokes)) return;
       const first = app.settings.strokes.slice(0, SLOTS_PER_BAR);
+      const firstMarks = app.settings.strokeMarks.slice(0, SLOTS_PER_BAR);
       app.settings.strokes = n === 2 ? [...first, ...first] : first;
+      app.settings.strokeMarks = n === 2 ? [...firstMarks, ...firstMarks] : firstMarks;
       save();
       drawEditor();
     }),
@@ -67,19 +71,20 @@ export function renderPatterns(root: HTMLElement): void {
 }
 
 function drawEditor() {
-  $('#pt-strip-wrap').innerHTML = patternStripsHtml(app.settings.strokes, { idPrefix: 'pt-strip', editable: true });
+  $('#pt-strip-wrap').innerHTML = patternStripsHtml(app.settings.strokes, { idPrefix: 'pt-strip', editable: true, marks: app.settings.strokeMarks });
   $$('#pt-len button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.len) === patternBars(app.settings.strokes))));
   $$('#pt-strip-wrap .cell').forEach((c) =>
     c.addEventListener('click', () => {
       const i = Number(c.dataset.index);
       app.settings.strokes[i] = app.settings.strokes[i] === 'strum' ? 'ghost' : 'strum';
+      app.settings.strokeMarks[i] = null;
       save();
       drawEditor();
     }),
   );
   const d = describePattern(app.settings.strokes);
   $('#pt-explain').innerHTML = `<h3 class="serif" style="font-size:1.35rem">${esc(d.title)}</h3><p class="ink2">${esc(d.summary)}</p><p><b>Focus:</b> ${esc(d.focus)}</p><p class="small muted">${esc(d.stats)}</p>`;
-  const id = findPreset(app.settings.strokes)?.id;
+  const id = findPreset(app.settings.strokes, app.settings.strokeMarks)?.id;
   $$('#pt-presets [data-preset]').forEach((b) => b.style.setProperty('border-color', b.dataset.preset === id ? 'var(--accent)' : ''));
 }
 

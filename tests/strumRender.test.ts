@@ -83,3 +83,18 @@ describe('brightness', () => {
     }
   });
 });
+
+describe('slaps and accents in the Listen guitar', () => {
+  it('a slap sounds (an attack, no chord ringing after it) and an accent is louder', () => {
+    const p = parseStrumText('D XU >U DU');
+    const opts = { sampleRate: SR, slots: p.slots, slotsPerBar: 8 as const, bpm: 90, chords: [CHORD_BY_ID.get('G')!], barsPerChord: 0, accents: p.accents };
+    const r = renderStrumming(opts);
+    const slot = 60 / 90 / 2;
+    const { onsets } = detectOnsets(r.guitar, { sampleRate: SR });
+    expect(onsets.some((o) => Math.abs(o.time - 2 * slot) < 0.03)).toBe(true); // the slap on beat 2
+    const peak = (t: number) => Math.max(...r.guitar.slice(Math.round(t * SR), Math.round((t + 0.06) * SR)).map(Math.abs));
+    const plain = renderStrumming({ ...opts, accents: undefined });
+    const peakPlain = (t: number) => Math.max(...plain.guitar.slice(Math.round(t * SR), Math.round((t + 0.06) * SR)).map(Math.abs));
+    expect(peak(5 * slot) / peak(7 * slot)).toBeGreaterThan(1.2 * (peakPlain(5 * slot) / peakPlain(7 * slot))); // accented 3& vs plain 4&
+  });
+});
