@@ -44,3 +44,42 @@ describe('strum rendering', () => {
     expect(r1.events.filter((e) => e.slot % 8 === 0).map((e) => e.chordIdx)).toEqual([0, 1, 2, 3]);
   });
 });
+
+import type { Brightness, GuitarKind } from '../src/core/strumRender';
+describe('every guitar sound', () => {
+  const p = parseStrumText('D D U U DU U DU U DU');
+  const kinds: GuitarKind[] = ['acoustic', 'electric'];
+  const levels: Brightness[] = ['warm', 'medium', 'bright'];
+  for (const kind of kinds)
+    for (const brightness of levels)
+      it(`${kind} / ${brightness}: strums audible, ghosts silent, chords recognisable`, () => {
+        const r = renderStrumming({ sampleRate: SR, slots: p.slots, slotsPerBar: 8, bpm: 119, chords, barsPerChord: 0, tone: { kind, brightness } });
+        expect(r.guitar.every(Number.isFinite) && r.room.every((c) => c.every(Number.isFinite))).toBe(true);
+        const { onsets } = detectOnsets(r.guitar, { sampleRate: SR });
+        const expected = r.events.filter((e) => e.mark).map((e) => e.time);
+        expect(expected.filter((t) => onsets.some((o) => Math.abs(o.time - t) < 0.03)).length / expected.length).toBeGreaterThan(0.9);
+        const ghosts = r.events.filter((e) => !e.mark).map((e) => e.time);
+        expect(onsets.filter((o) => ghosts.some((t) => Math.abs(o.time - t) < 0.02)).length).toBeLessThanOrEqual(1);
+        const barS = 4 * (60 / 119);
+        for (const [bar, id] of [[0, 'A'], [4, 'Amaj7'], [6, 'Dmaj7'], [8, 'D7']] as const) {
+          const from = Math.round((bar * barS + 0.08) * SR);
+          expect(judgeChord(analyzeChord(r.guitar.slice(from, from + Math.round(0.6 * SR)), SR), CHORD_BY_ID.get(id)!).verdict, `${id}`).not.toBe('wrong');
+        }
+      });
+});
+
+describe('brightness', () => {
+  it('warm < medium < bright, for both guitars', () => {
+    const p = parseStrumText('D DU UDU');
+    const hf = (kind: GuitarKind, brightness: Brightness) => {
+      const g = renderStrumming({ sampleRate: SR, slots: p.slots, slotsPerBar: 8, bpm: 100, chords: [CHORD_BY_ID.get('G')!], barsPerChord: 0, tone: { kind, brightness } }).guitar;
+      let d = 0, e = 0;
+      for (let i = 1; i < g.length; i++) { d += (g[i] - g[i - 1]) ** 2; e += g[i] ** 2; }
+      return d / e;
+    };
+    for (const kind of ['acoustic', 'electric'] as const) {
+      expect(hf(kind, 'warm')).toBeLessThan(hf(kind, 'medium'));
+      expect(hf(kind, 'medium')).toBeLessThan(hf(kind, 'bright'));
+    }
+  });
+});

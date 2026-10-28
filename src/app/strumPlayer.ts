@@ -1,9 +1,6 @@
 import type { RenderedStrumming, StrumEvent } from '../core/strumRender';
 import type { AudioEngine } from './audio';
 
-/** How loud the room's reverb is under the dry guitar. */
-export const ROOM_LEVEL = 0.45;
-
 /**
  * Plays a rendered strumming loop (dry guitar, its stereo room, and the metronome: looping buffers started together)
  * and reports which grid position is sounding, on the audible clock, for the visuals.
@@ -30,7 +27,7 @@ export class StrumPlayer {
       return b;
     };
     this.guitarGain = new GainNode(ctx, { gain: vol.guitar });
-    this.roomGain = new GainNode(ctx, { gain: vol.guitar * ROOM_LEVEL });
+    this.roomGain = new GainNode(ctx, { gain: vol.guitar * r.roomLevel });
     this.clickGain = new GainNode(ctx, { gain: vol.click });
     for (const g of [this.guitarGain, this.roomGain, this.clickGain]) g.connect(ctx.destination);
     const offset = (((fromFraction % 1) + 1) % 1) * r.loopSeconds;
@@ -54,7 +51,7 @@ export class StrumPlayer {
   setVolumes(vol: { guitar: number; click: number }): void {
     const t = this.engine.ready ? this.engine.ctx.currentTime : 0;
     this.guitarGain?.gain.setTargetAtTime(vol.guitar, t, 0.02);
-    this.roomGain?.gain.setTargetAtTime(vol.guitar * ROOM_LEVEL, t, 0.02);
+    this.roomGain?.gain.setTargetAtTime(vol.guitar * (this.rendered?.roomLevel ?? 0), t, 0.02);
     this.clickGain?.gain.setTargetAtTime(vol.click, t, 0.02);
   }
 

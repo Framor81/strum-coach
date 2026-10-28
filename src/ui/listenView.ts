@@ -97,6 +97,16 @@ function renderStage() {
       <label class="ls-toggle">${switchHtml('ls-click', '', c.click)}<span>Click</span></label>
       <label class="ls-vol"><span class="ink2 small">Guitar</span><input type="range" id="ls-gvol" min="0" max="1" step="0.05" value="${c.guitarVolume}" /></label>
     </div>
+    <div class="ls-sound">
+      <span class="ink2">Sound</span>
+      <div class="seg" id="ls-guitar">
+        <button data-guitar="acoustic" aria-pressed="${c.guitar === 'acoustic'}">Acoustic</button>
+        <button data-guitar="electric" aria-pressed="${c.guitar === 'electric'}" title="Clean, mellow electric with a slow chorus wave and reverb">Electric</button>
+      </div>
+      <div class="seg" id="ls-bright">
+        ${(['warm', 'medium', 'bright'] as const).map((b) => `<button data-bright="${b}" aria-pressed="${c.brightness === b}">${b[0].toUpperCase() + b.slice(1)}</button>`).join('')}
+      </div>
+    </div>
     <div class="prog-strip" id="ls-prog">${chords.map((ch, i) => `<span class="prog-step todo" data-i="${i}">${esc(ch.name)}</span>`).join('<span class="prog-arrow">→</span>')}</div>
     <p class="small muted" id="ls-summary">${summary()}</p>`;
 
@@ -111,6 +121,15 @@ function renderStage() {
   $('#ls-bpm-dn').addEventListener('click', () => setBpm(c.bpm - 1));
   $('#ls-bpm-up').addEventListener('click', () => setBpm(c.bpm + 1));
   $('#ls-bpm').addEventListener('change', (e) => setBpm(Number((e.target as HTMLInputElement).value)));
+  // A new sound keeps your place in the loop (the tone changes, the timing doesn't).
+  const setTone = (patch: Partial<typeof c>) => {
+    Object.assign(c, patch);
+    save();
+    renderStage();
+    scheduleRerender();
+  };
+  $$('#ls-guitar button').forEach((b) => b.addEventListener('click', () => setTone({ guitar: b.dataset.guitar as typeof c.guitar })));
+  $$('#ls-bright button').forEach((b) => b.addEventListener('click', () => setTone({ brightness: b.dataset.bright as typeof c.brightness })));
   $('#ls-click').addEventListener('change', (e) => {
     c.click = (e.target as HTMLInputElement).checked;
     save();
@@ -153,7 +172,10 @@ async function start(fraction: number) {
   const { strum, chords } = parsed();
   if (!chords.length || !strum.strokes) return;
   await session.engine.init();
-  rendered = renderStrumming({ sampleRate: session.engine.ctx.sampleRate, slots: strum.slots, slotsPerBar: c.slotsPerBar, bpm: c.bpm, chords, barsPerChord: c.barsPerChord });
+  rendered = renderStrumming({
+    sampleRate: session.engine.ctx.sampleRate, slots: strum.slots, slotsPerBar: c.slotsPerBar, bpm: c.bpm, chords, barsPerChord: c.barsPerChord,
+    tone: { kind: c.guitar, brightness: c.brightness },
+  });
   renderedKey = key();
   lastChord = -2;
   await player.play(rendered, vol(), fraction);

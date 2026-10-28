@@ -10,7 +10,7 @@
 //  - the loop is seamless: the ringing tail of the last strum wraps around to the start.
 
 import { OPEN_STRINGS_MIDI, type ChordShape } from './chords';
-import { applyBody, pickScrape, roomReverb, strikeString } from './guitarSynth';
+import { applyBody, chorus, cleanAmp, lowpass, pickScrape, roomReverb, strikeString } from './guitarSynth';
 import { rng, synthClick, CLICK_PEAK_S } from './synth';
 import type { StrumMark, SlotsPerBar } from './strumText';
 
@@ -32,6 +32,8 @@ export interface RenderedStrumming {
   guitar: Float32Array<ArrayBuffer>;
   /** The room's reverb on the guitar (wet only), left and right, played under the dry guitar. */
   room: [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>];
+  /** How loud `room` plays under the dry guitar (the electric's chorus lives there too). */
+  roomLevel: number;
   clicks: Float32Array<ArrayBuffer>;
   /** Every grid position in the loop (including ghosts), in time order. */
   events: StrumEvent[];
@@ -44,6 +46,21 @@ export const MAX_LOOP_BARS = 64;
 
 const DAMP_S = 0.03;
 
+export type GuitarKind = 'acoustic' | 'electric';
+export type Brightness = 'warm' | 'medium' | 'bright';
+export interface GuitarTone { kind: GuitarKind; brightness: Brightness }
+export const DEFAULT_TONE: GuitarTone = { kind: 'acoustic', brightness: 'warm' };
+
+/**
+ * `pick` scales the attack's brightness, `topHz` is where the top end rolls off (the acoustic's
+ * final filter, the electric amp's speaker cabinet).
+ */
+const TONES: Record<GuitarKind, Record<Brightness, { pick: number; topHz: number }>> = {
+  acoustic: { warm: { pick: 0.62, topHz: 3600 }, medium: { pick: 0.8, topHz: 5600 }, bright: { pick: 1, topHz: 9000 } },
+  // A clean neck-pickup tone through a small amp, as in mellow indie (wave to earth, Malcolm Todd).
+  electric: { warm: { pick: 0.55, topHz: 2600 }, medium: { pick: 0.7, topHz: 3400 }, bright: { pick: 0.9, topHz: 4800 } },
+};
+
 export function renderStrumming(opts: {
   sampleRate: number;
   slots: StrumMark[];
@@ -51,8 +68,12 @@ export function renderStrumming(opts: {
   bpm: number;
   chords: ChordShape[];
   barsPerChord: number;
+  tone?: GuitarTone;
   seed?: number;
 }): RenderedStrumming {
+  const tone = opts.tone ?? DEFAULT_TONE;
+  const electric = tone.kind === 'electric';
+  const voice = TONES[tone.kind][tone.brightness];
   const { sampleRate: sr, slots, slotsPerBar, bpm } = opts;
   const chords = opts.chords.length ? opts.chords : [];
   const patternBars = Math.max(1, Math.round(slots.length / slotsPerBar));
@@ -90,7 +111,8 @@ export function renderStrumming(opts: {
     // Upstrokes catch the top few strings; downstrokes all of them.
     const strings = down ? sounded : sounded.slice(-Math.min(sounded.length, 3 + (rand() > 0.3 ? 1 : 0))).reverse();
     const onBeatOne = e.slot % slotsPerBar === 0;
-    const base = Math.min(1, (down ? (onBeatOne ? 0.95 : 0.82) : 0.6) * (1 + 0.08 * rand()));
+    // The electric is strummed lightly, the way mellow clean parts are played.
+    const base = Math.min(1, (down ? (onBeatOne ? 0.95 : 0.82) : 0.6) * (electric ? 0.85 : 1) * (1 + 0.08 * rand()));
     // A harder strum crosses the strings faster: about 25 ms across six strings when gentle, 15 ms when hard.
     const spread = (down ? 0.0062 - 0.0032 * base : 0.0042) * (1 + 0.15 * rand());
     const pick = down ? 0.14 + 0.02 * rand() : 0.09 + 0.01 * rand();
@@ -114,26 +136,39 @@ export function renderStrumming(opts: {
       const len = Math.max(1, end - h.at + fade);
       const f = 440 * Math.pow(2, (h.midi - 69) / 12);
       // Low strings ring longer: about 7 s on the low E, 4 s on the high e.
-      const tone = strikeString({ freq: f, sampleRate: sr, samples: len, velocity: h.level, pickPosition: h.pick, t60: 7 * Math.pow(82.4 / f, 0.35), rand });
-      for (let k = 0; k < tone.length; k++) {
+      // Electric strings sustain longer (solid body); the neck pickup hears them about a quarter of the way up.
+      const note = strikeString({
+        freq: f, sampleRate: sr, samples: len, velocity: h.level, pickPosition: h.pick, rand,
+        t60: 7 * Math.pow(82.4 / f, 0.35) * (electric ? 1.6 : 1), brightness: voice.pick, pickup: electric ? 0.25 : undefined,
+      });
+      for (let k = 0; k < note.length; k++) {
         const env = k > end - h.at ? 1 - (k - (end - h.at)) / fade : 1;
-        guitar[(h.at + k) % n] += tone[k] * 0.18 * Math.max(0, env);
+        guitar[(h.at + k) % n] += note[k] * 0.18 * Math.max(0, env);
       }
-      const scrape = pickScrape(sr, h.level, rand);
-      for (let k = 0; k < scrape.length; k++) guitar[(h.at + k) % n] += scrape[k] * 0.05;
+      const scrape = pickScrape(sr, h.level * voice.pick, rand);
+      for (let k = 0; k < scrape.length; k++) guitar[(h.at + k) % n] += scrape[k] * (electric ? 0.015 : 0.05);
     });
   }
-  applyBody(guitar, sr);
-  // Only the harshest top end is rolled off: the strings are already shaped by the pick.
-  const a = Math.exp((-2 * Math.PI * 9000) / sr);
-  let y = 0;
-  for (let k = 0; k < n; k++) guitar[k] = y = (1 - a) * guitar[k] + a * y;
+  if (electric) cleanAmp(guitar, sr, voice.topHz);
+  else {
+    applyBody(guitar, sr);
+    lowpass(guitar, sr, voice.topHz);
+  }
   let peak = 0;
   for (let k = 0; k < n; k++) peak = Math.max(peak, Math.abs(guitar[k]));
   // Peaks are sharper than the old tone's (real pick attacks), so this lands at a similar loudness.
-  const g = 0.9 / (peak || 1);
+  // The electric's amp compresses it (and its chorus adds a voice), so it peaks lower to sound as loud.
+  const g = (electric ? 0.5 : 0.9) / (peak || 1);
   for (let k = 0; k < n; k++) guitar[k] *= g;
   const room = roomReverb(guitar, sr);
+  if (electric) {
+    // The chorus "wave" plays as a stereo pair around the dry guitar, with a bigger reverb.
+    const [cl, cr] = chorus(guitar, sr);
+    for (let k = 0; k < n; k++) {
+      room[0][k] = 1.3 * room[0][k] + 0.75 * cl[k];
+      room[1][k] = 1.3 * room[1][k] + 0.75 * cr[k];
+    }
+  }
 
   // Metronome on each beat (higher on beat 1), aligned so the click peaks on the beat.
   const clicks = new Float32Array(n);
@@ -145,5 +180,5 @@ export function renderStrumming(opts: {
     const at = Math.round(b * (60 / bpm) * sr) - peakOff;
     for (let k = 0; k < buf.length; k++) clicks[(((at + k) % n) + n) % n] += buf[k];
   }
-  return { sampleRate: sr, loopSeconds, guitar, room, clicks, events, bars, barsPerChord };
+  return { sampleRate: sr, loopSeconds, guitar, room, roomLevel: electric ? 0.7 : 0.45, clicks, events, bars, barsPerChord };
 }

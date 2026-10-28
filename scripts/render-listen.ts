@@ -1,26 +1,26 @@
 // Render the Listen page's default example to a WAV, to hear the guitar outside the browser.
-// Usage: npx vite-node scripts/render-listen.ts recordings/listen.wav [pattern] [bpm] [chords]
+// Usage: npx vite-node scripts/render-listen.ts recordings/listen.wav [pattern] [bpm] [chords] [acoustic|electric] [warm|medium|bright]
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseChordList } from '../src/core/chords';
-import { ROOM_LEVEL } from '../src/app/strumPlayer';
-import { renderStrumming } from '../src/core/strumRender';
+import { renderStrumming, type Brightness, type GuitarKind } from '../src/core/strumRender';
 import { parseStrumText } from '../src/core/strumText';
 
-const [out, pattern = 'D D U U DU U DU U DU', bpm = '119', chordText = 'A A Amaj7 Dmaj7 D7'] = process.argv.slice(2);
+const [out, pattern = 'D D U U DU U DU U DU', bpm = '119', chordText = 'A A Amaj7 Dmaj7 D7', kind = 'acoustic', brightness = 'warm'] = process.argv.slice(2);
 if (!out) throw new Error('usage: render-listen.ts <out.wav> [pattern] [bpm] [chords]');
 
 const sr = 48000;
 const strum = parseStrumText(pattern);
 const t0 = performance.now();
-const r = renderStrumming({ sampleRate: sr, slots: strum.slots, slotsPerBar: strum.slotsPerBar, bpm: Number(bpm), chords: parseChordList(chordText).chords, barsPerChord: 0 });
+const r = renderStrumming({ sampleRate: sr, slots: strum.slots, slotsPerBar: strum.slotsPerBar, bpm: Number(bpm), chords: parseChordList(chordText).chords, barsPerChord: 0, tone: { kind: kind as GuitarKind, brightness: brightness as Brightness } });
 const ms = performance.now() - t0;
 
 // Stereo, mixed like the Listen page plays it (dry guitar + room), twice through so the loop's
 // wrap-around is audible too. Older renders without a room come out as plain stereo of the dry guitar.
 const n = r.guitar.length;
 const [roomL, roomR] = (r as { room?: [Float32Array, Float32Array] }).room ?? [new Float32Array(n), new Float32Array(n)];
+const roomLevel = (r as { roomLevel?: number }).roomLevel ?? 0;
 const bytes = n * 2 * 2 * 2;
 const wav = Buffer.alloc(44 + bytes);
 const header: [string | number, number, 'str' | 'u32' | 'u16'][] = [
@@ -36,8 +36,8 @@ const pcm = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 32767);
 for (let pass = 0; pass < 2; pass++)
   for (let i = 0; i < n; i++) {
     const at = 44 + (pass * n + i) * 4;
-    wav.writeInt16LE(pcm(0.8 * (r.guitar[i] + ROOM_LEVEL * roomL[i])), at);
-    wav.writeInt16LE(pcm(0.8 * (r.guitar[i] + ROOM_LEVEL * roomR[i])), at + 2);
+    wav.writeInt16LE(pcm(0.8 * (r.guitar[i] + roomLevel * roomL[i])), at);
+    wav.writeInt16LE(pcm(0.8 * (r.guitar[i] + roomLevel * roomR[i])), at + 2);
   }
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, wav);

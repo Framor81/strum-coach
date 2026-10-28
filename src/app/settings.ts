@@ -43,6 +43,8 @@ export interface ListenSettings {
   barsPerChord: number;
   click: boolean;
   guitarVolume: number;
+  guitar: 'acoustic' | 'electric';
+  brightness: 'warm' | 'medium' | 'bright';
 }
 
 export interface ChordSettings {
@@ -89,7 +91,7 @@ const DEFAULTS: Settings = {
   outputDelayMs: 0,
   inputDevice: 'auto',
   inputLabel: '',
-  listen: { pattern: 'D D U U DU U DU U DU', slotsPerBar: 8, bpm: 119, chords: 'A A Amaj7 Dmaj7 D7', barsPerChord: 0, click: true, guitarVolume: 0.9 },
+  listen: { pattern: 'D D U U DU U DU U DU', slotsPerBar: 8, bpm: 119, chords: 'A A Amaj7 Dmaj7 D7', barsPerChord: 0, click: true, guitarVolume: 0.9, guitar: 'acoustic', brightness: 'warm' },
   chords: {
     source: 'chosen',
     chosen: [...MY_LIST],
@@ -131,6 +133,8 @@ export function loadSettings(): Settings {
     ls.barsPerChord = [0, 1, 2, 4].includes(ls.barsPerChord) ? ls.barsPerChord : 0;
     ls.click = !!ls.click;
     ls.guitarVolume = clamp(Number(ls.guitarVolume) || 0, 0, 1);
+    ls.guitar = ls.guitar === 'electric' ? 'electric' : 'acoustic';
+    ls.brightness = ls.brightness === 'medium' || ls.brightness === 'bright' ? ls.brightness : 'warm';
     s.listen = ls;
     const ch = { ...structuredClone(DEFAULTS.chords), ...(s.chords ?? {}) };
     const valid = (ids: unknown) => (Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && CHORD_BY_ID.has(x)) : []);

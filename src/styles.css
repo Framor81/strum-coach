@@ -492,3 +492,4 @@ table.formula td { padding: 3px 12px 3px 0; }
 .ls-help p { margin: 6px 0; }
 #ls-pattern select, #ls-chords select { font: inherit; color: var(--ink); background: var(--card-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 6px 10px; max-width: 100%; }
 #ls-read code { font-size: 0.95em; color: var(--ink); }
+.ls-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 10px; }

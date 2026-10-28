@@ -24,6 +24,14 @@ export interface StringStrike {
   /** Seconds for the fundamental to fall by 60 dB. */
   t60: number;
   rand: () => number;
+  /** Scales how bright the pick attack is (1 = default). */
+  brightness?: number;
+  /**
+   * Electric guitars: where the magnetic pickup sits, as a fraction of the string from the bridge.
+   * The pickup can't hear harmonics with a node there, which is most of an electric's character
+   * (≈ 0.25 for a mellow neck pickup).
+   */
+  pickup?: number;
 }
 
 /** One plucked string: two slightly detuned polarisations of an in-tune digital waveguide. */
@@ -32,7 +40,7 @@ export function strikeString(s: StringStrike): Float32Array<ArrayBuffer> {
   const period = s.sampleRate / s.freq;
   // Excitation: noise, low-passed by how hard it's hit, with the pick-position comb.
   const exc = new Float32Array(Math.max(4, Math.round(period)));
-  const cutoff = 1200 + 5200 * s.velocity * s.velocity;
+  const cutoff = (1200 + 5200 * s.velocity * s.velocity) * (s.brightness ?? 1);
   const a = Math.exp((-2 * Math.PI * cutoff) / s.sampleRate);
   let lp = 0;
   for (let i = 0; i < exc.length; i++) exc[i] = lp = (1 - a) * s.rand() + a * lp;
@@ -46,6 +54,10 @@ export function strikeString(s: StringStrike): Float32Array<ArrayBuffer> {
 
   addPolarisation(out, exc, s, 0, 1, 0.68);
   addPolarisation(out, exc, s, 1.1, 0.78, 0.32);
+  if (s.pickup) {
+    const d = Math.max(1, Math.round(s.pickup * period));
+    for (let i = out.length - 1; i >= d; i--) out[i] = 0.5 * (out[i] + out[i - d]);
+  }
   return out;
 }
 
@@ -158,4 +170,53 @@ export function roomReverb(x: Float32Array, sampleRate: number): [Float32Array<A
     return out;
   };
   return [side(0), side(23)];
+}
+
+/** One-pole low-pass in place, `passes` times (each pass is 6 dB/octave). Seamless for loops. */
+export function lowpass(x: Float32Array, sampleRate: number, hz: number, passes = 1): void {
+  const a = Math.exp((-2 * Math.PI * hz) / sampleRate);
+  for (let p = 0; p < passes; p++) {
+    let y = 0;
+    for (let k = 0; k < x.length; k++) y = (1 - a) * x[k] + a * y; // settle on the loop's tail first
+    for (let k = 0; k < x.length; k++) x[k] = y = (1 - a) * x[k] + a * y;
+  }
+}
+
+/**
+ * A clean electric amp: a little warm saturation (soft clipping), the low end tightened, and the
+ * speaker cabinet's roll-off above `cabHz`.
+ */
+export function cleanAmp(x: Float32Array, sampleRate: number, cabHz: number): void {
+  let peak = 1e-9;
+  for (const v of x) peak = Math.max(peak, Math.abs(v));
+  const drive = 1.6;
+  const norm = Math.tanh(drive);
+  for (let k = 0; k < x.length; k++) x[k] = Math.tanh((drive * x[k]) / peak) / norm;
+  // High-pass around 90 Hz (dry minus its own low-pass), then the cabinet.
+  const low = Float32Array.from(x);
+  lowpass(low, sampleRate, 90);
+  for (let k = 0; k < x.length; k++) x[k] -= low[k];
+  lowpass(x, sampleRate, cabHz, 2);
+}
+
+/**
+ * Chorus: the signal mixed with a copy whose delay drifts slowly (a gentle pitch "wave"), as left
+ * and right voices a quarter-cycle apart. Seamless for loops.
+ */
+export function chorus(x: Float32Array, sampleRate: number, rateHz = 0.7, depthMs = 2.6): [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>] {
+  const n = x.length;
+  // Whole cycles per loop, so the wobble lines up when the loop repeats.
+  const cycles = Math.max(1, Math.round((rateHz * n) / sampleRate));
+  const base = 0.009 * sampleRate, depth = (depthMs / 1000) * sampleRate;
+  const voice = (phase: number) => {
+    const out = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      const d = base + depth * 0.5 * (1 + Math.sin((2 * Math.PI * cycles * k) / n + phase));
+      const pos = k - d, i = Math.floor(pos), f = pos - i;
+      const a = x[((i % n) + n) % n], b = x[(((i + 1) % n) + n) % n];
+      out[k] = a + (b - a) * f;
+    }
+    return out;
+  };
+  return [voice(0), voice(Math.PI / 2)];
 }
