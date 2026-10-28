@@ -1,5 +1,6 @@
 import { parseChordList, type ChordShape } from '../core/chords';
 import { PRESETS, type StrokeMark } from '../core/patterns';
+import { DIFFICULTIES, generatePattern, type GeneratedPattern } from '../core/patternGen';
 import { PROGRESSIONS } from '../core/progressions';
 import { renderStrumming, type RenderedStrumming } from '../core/strumRender';
 import { countLabels, parseStrumText, strumToText, type ParsedStrum, type SlotsPerBar } from '../core/strumText';
@@ -20,6 +21,23 @@ let rendered: RenderedStrumming | null = null;
 let renderedKey = '';
 let rerenderTimer = 0;
 let lastChord = -2;
+
+// Random patterns: the queued one, the text queued to take over at the next loop boundary, and
+// which loop pass was last handled (to schedule "your turn" mutes and switches once each).
+let upNext: GeneratedPattern | null = null;
+/** Letters of the random pattern playing now, so 🎲 never repeats it. */
+let currentGen = '';
+let queuedText: string | null = null;
+let handledPass = -1;
+
+/** A generated pattern as Listen text (eighth notes, X for slaps, > for accents). */
+function genText(g: GeneratedPattern): string {
+  return strumToText(
+    g.strokes.map((s, i) => (s === 'ghost' ? null : g.marks[i] === 'slap' ? 'X' : i % 2 ? 'U' : 'D')),
+    8,
+    g.strokes.map((_, i) => g.marks[i] === 'accent'),
+  );
+}
 
 function cfg() {
   return app.settings.listen;
@@ -58,6 +76,8 @@ export function stopListen(): void {
   clearTimeout(rerenderTimer);
   player.stop();
   lastChord = -2;
+  queuedText = null;
+  handledPass = -1;
 }
 
 // ───────────────────────── Stage ─────────────────────────
@@ -71,6 +91,7 @@ function renderStage() {
   const bars = Array.from({ length: strum.bars }, (_, b) => strum.slots.slice(b * c.slotsPerBar, (b + 1) * c.slotsPerBar));
   const first = chords[0];
   el.innerHTML = `
+    <div class="ls-turn" id="ls-turn" aria-live="polite"></div>
     <div class="ls-top">
       <div class="ls-chord">
         <div class="k">${player.playing ? 'Now' : 'First chord'}</div>
@@ -178,7 +199,48 @@ async function start(fraction: number) {
   });
   renderedKey = key();
   lastChord = -2;
+  queuedText = null;
+  handledPass = -1;
   await player.play(rendered, vol(), fraction);
+}
+
+function renderFor(text: string): RenderedStrumming {
+  const c = cfg();
+  const strum = parseStrumText(text, 8);
+  return renderStrumming({
+    sampleRate: session.engine.ctx.sampleRate, slots: strum.slots, slotsPerBar: 8, bpm: c.bpm, chords: parsed().chords, barsPerChord: c.barsPerChord, accents: strum.accents,
+    tone: { kind: c.guitar, brightness: c.brightness },
+  });
+}
+
+/** Take a pattern (from 🎲 or "Use now") right away; playback restarts with it. */
+function takePattern(g: GeneratedPattern) {
+  const c = cfg();
+  c.pattern = genText(g);
+  c.slotsPerBar = 8;
+  currentGen = g.text;
+  upNext = generatePattern(c.random.difficulty, Math.random, g.text);
+  save();
+  renderPatternCard();
+  renderStage();
+  scheduleRerender();
+}
+
+/**
+ * Once per loop pass, schedule what happens at the next boundary: the guitar going quiet for your
+ * turn (every other pass) or coming back, and the next random pattern taking over.
+ */
+function planNextBoundary(pass: number) {
+  const r = cfg().random;
+  const at = player.nextBoundary();
+  const nextPass = pass + 1;
+  // Hear it, then your turn: odd passes since this pattern started are yours (guitar muted).
+  player.guitarAt(!(r.yourTurn && nextPass % 2 === 1), at);
+  const cycle = r.changeAfter * (r.yourTurn ? 2 : 1);
+  if (upNext && cycle && nextPass % cycle === 0 && !queuedText) {
+    queuedText = genText(upNext);
+    player.queue(renderFor(queuedText), at);
+  }
 }
 
 /** Re-render after an edit. A tempo-only change keeps your place; anything else starts over. */
@@ -208,13 +270,49 @@ function renderPatternCard() {
         <option value="__strum">The Strumming page pattern</option>
         ${PRESETS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
       </select></label>
+    <div class="ls-random">
+      <div class="row"><span class="ink2 small">Random</span>
+        <div class="seg" id="ls-diff">${DIFFICULTIES.map((d) => `<button data-diff="${d}" aria-pressed="${c.random.difficulty === d}">${d[0].toUpperCase() + d.slice(1)}</button>`).join('')}</div>
+        <button class="btn small" id="ls-dice">🎲 New</button></div>
+      ${
+        upNext
+          ? `<div class="ls-upnext"><span class="k">Up next</span> <code>${esc(upNext.text)}</code> <button class="btn small" id="ls-use-next">Use now</button></div>
+             <div class="row small"><span class="ink2">Next pattern after</span><div class="seg" id="ls-after">${([1, 2, 4, 0] as const)
+               .map((n) => `<button data-after="${n}" aria-pressed="${c.random.changeAfter === n}">${n ? `${n} loop${n > 1 ? 's' : ''}` : 'Manual'}</button>`)
+               .join('')}</div></div>`
+          : ''
+      }
+      <div class="setting"><div><div>Hear it, then your turn</div><div class="desc">The guitar plays the pattern once, then goes quiet for a loop (the click keeps going) so you play it from memory.</div></div>${switchHtml('ls-turn-sw', '', c.random.yourTurn)}</div>
+    </div>
     <details class="small ink2 ls-help"><summary>How to type a pattern</summary>
       <p><b>D</b> = downstroke, <b>U</b> = upstroke. Your hand keeps moving down on the counts and up on the "&"s, so two Ds in a row automatically get a silent upstroke between them (a ghost), and two Us get a silent downstroke.</p>
       <p><b>X</b> is a slap (chop the strings with your strumming hand) on a down position, and <b>&gt;</b> before a letter is an accent (hit it harder), e.g. <code>D XU &gt;U DU</code>.</p>
       <p><b>-</b> skips one position, <b>|</b> starts a new bar. Spaces don't matter. The arrows on the left show exactly how it was read.</p>
     </details>`;
+  $$('#ls-diff button').forEach((b) =>
+    b.addEventListener('click', () => {
+      c.random.difficulty = b.dataset.diff as typeof c.random.difficulty;
+      takePattern(generatePattern(c.random.difficulty));
+    }),
+  );
+  $('#ls-dice').addEventListener('click', () => takePattern(generatePattern(c.random.difficulty, Math.random, currentGen)));
+  $('#ls-use-next')?.addEventListener('click', () => upNext && takePattern(upNext));
+  $$('#ls-after button').forEach((b) =>
+    b.addEventListener('click', () => {
+      c.random.changeAfter = Number(b.dataset.after) as typeof c.random.changeAfter;
+      save();
+      renderPatternCard();
+    }),
+  );
+  $('#ls-turn-sw').addEventListener('change', (e) => {
+    c.random.yourTurn = (e.target as HTMLInputElement).checked;
+    save();
+    // Turning it off brings the guitar back at once; turning it on starts with a pass to listen to.
+    if (player.playing && !c.random.yourTurn) player.guitarAt(true, session.engine.ctx.currentTime);
+  });
   $('#ls-text').addEventListener('input', (e) => {
     c.pattern = (e.target as HTMLInputElement).value;
+    upNext = null;
     save();
     $('#ls-read').innerHTML = readBack(parsed().strum);
     $('#ls-practise').innerHTML = practiseHtml(parsed().strum);
@@ -349,6 +447,36 @@ function chipsHtml(chords: ChordShape[], unknown: string[]): string {
 
 export function updateListenLive(): void {
   if (!player.playing || !rendered) return;
+  // A queued random pattern has just taken over: show it, and queue another.
+  if (player.rendered && player.rendered !== rendered && queuedText) {
+    rendered = player.rendered;
+    const c = cfg();
+    c.pattern = queuedText;
+    c.slotsPerBar = 8;
+    renderedKey = key();
+    currentGen = upNext?.text ?? '';
+    upNext = upNext ? generatePattern(c.random.difficulty, Math.random, upNext.text) : null;
+    queuedText = null;
+    handledPass = -1;
+    lastChord = -2;
+    save();
+    renderPatternCard();
+    renderStage();
+  }
+  const pass = player.pass(visualNow());
+  if (pass !== handledPass) {
+    handledPass = pass;
+    planNextBoundary(pass);
+  }
+  const turn = $('#ls-turn');
+  if (turn) {
+    const r = cfg().random;
+    const text = r.yourTurn ? (pass % 2 === 1 ? 'Your turn: play it from memory' : '🎧 Listen') : '';
+    if (turn.textContent !== text) {
+      turn.textContent = text;
+      turn.className = `ls-turn${pass % 2 === 1 ? ' you' : ''}`;
+    }
+  }
   const e = player.current(visualNow());
   const c = cfg();
   const { chords } = parsed();

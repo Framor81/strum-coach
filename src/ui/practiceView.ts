@@ -1,5 +1,8 @@
 import { PRESETS, SLOTS_PER_BAR, cleanMarks, describePattern, findPreset, patternBars, positionName, type Stroke, type StrokeMark } from '../core/patterns';
 import { DIFFICULTIES, generatePattern, type GeneratedPattern } from '../core/patternGen';
+import { parseChordList } from '../core/chords';
+import type { KitHit } from '../core/strumRender';
+import { PracticeGuitar } from '../app/practiceGuitar';
 import { strumToText } from '../core/strumText';
 import { MAX_BPM, MIN_BPM, clamp, lastAtOrBefore } from '../core/timing';
 import type { TakeRecord } from '../app/session';
@@ -84,16 +87,30 @@ export function renderPractice(root: HTMLElement): void {
   renderStrip();
   bindControls();
   refreshPractice();
+  // Render the guitar's strums ahead of time (they take a moment), once audio has been started.
+  if (s.practiceGuitar !== 'off' && session.engine.ready) void guitar.prepare(guitarChords(), guitarTone());
 }
 
 // ───────────────────────── Random patterns ─────────────────────────
 
 /** Random mode: the pattern after this one (shown as "Up next"), or null when you picked your own. */
 let upNext: GeneratedPattern | null = null;
-/** Bar at which plain practice last moved on to the next pattern (so it happens once per boundary). */
-let advancedAtBar = -1;
+// While the guide plays, pattern switches are decided on the scheduling clock (~0.12 s ahead) so the
+// guitar plays the new pattern from its first stroke; the arrows switch when that bar is heard.
+/** Bar at which the queued pattern takes over (scheduled), and the last switch the screen has shown. */
+let switchAtBar: number | null = null;
+let shownSwitch: number | null = null;
+/** Bar where the current pattern started playing (for "example first"); null = from the next bar. */
+let patternStartBar: number | null = null;
 
-function setPattern(strokes: Stroke[], marks: readonly StrokeMark[] = []) {
+const guitar = new PracticeGuitar(session.engine);
+const guitarTone = () => ({ kind: app.settings.listen.guitar, brightness: app.settings.listen.brightness });
+const guitarChords = () => parseChordList(app.settings.listen.chords).chords;
+/** "Example first": how long the guitar plays a new pattern before it's your turn. */
+const exampleBars = (strokes: Stroke[]) => Math.max(2, patternBars(strokes));
+
+function setPattern(strokes: Stroke[], marks: readonly StrokeMark[] = [], restartExample = true) {
+  if (restartExample) patternStartBar = null;
   app.settings.strokes = [...strokes];
   app.settings.strokeMarks = cleanMarks(strokes, marks);
   save();
@@ -110,11 +127,51 @@ function rollRandom() {
 }
 
 /** Move on to the queued pattern and queue another. */
-function useNext() {
+function useNext(restartExample = true) {
   if (!upNext) return;
   const now = upNext;
   upNext = generatePattern(app.settings.random.difficulty, Math.random, now.text);
-  setPattern(now.strokes, now.marks);
+  setPattern(now.strokes, now.marks, restartExample);
+}
+
+/** Each guide slot as it's scheduled: queue a random switch on a bar line, and play the guitar stroke. */
+function onGuideSlot(e: { time: number; pos: number; bar: number }) {
+  if (app.view !== 'practice') return;
+  const s = app.settings;
+  const every = s.random.changeEvery;
+  if (patternStartBar === null && e.pos === 0) patternStartBar = e.bar;
+  if (upNext && !s.grading && every && e.pos === 0 && e.bar > 0 && e.bar % every === 0 && switchAtBar !== e.bar) {
+    switchAtBar = e.bar;
+    patternStartBar = e.bar;
+  }
+  const pending = switchAtBar !== null && e.bar >= switchAtBar && shownSwitch !== switchAtBar && upNext;
+  const strokes = pending ? upNext!.strokes : s.strokes;
+  const marks = pending ? upNext!.marks : s.strokeMarks;
+  if (s.practiceGuitar === 'off' || patternStartBar === null) return;
+  if (s.practiceGuitar === 'example' && e.bar - patternStartBar >= exampleBars(strokes)) return;
+  const chords = guitarChords();
+  const pb = patternBars(strokes);
+  const i = (e.bar % pb) * SLOTS_PER_BAR + e.pos;
+  if (!chords.length || strokes[i] !== 'strum') return;
+  const hit = (marks[i] === 'slap' ? 'X' : `${marks[i] === 'accent' ? '>' : ''}${i % 2 ? 'U' : 'D'}`) as KitHit;
+  // The chord moves on each time the pattern comes round.
+  const chord = chords[Math.floor(Math.max(0, e.bar - patternStartBar) / pb) % chords.length];
+  void guitar.strum(e.time, chord, hit, guitarTone(), s.listen.guitarVolume);
+}
+
+preview.onSlot = onGuideSlot;
+preview.onRestart = () => {
+  switchAtBar = shownSwitch = patternStartBar = null;
+  guitar.silence();
+  if (app.settings.practiceGuitar !== 'off' && session.engine.ready) void guitar.prepare(guitarChords(), guitarTone());
+};
+
+/** Is the guitar playing this bar ("Listen") or is it your turn? Null when the guitar is off. */
+function guitarPhase(bar: number): 'listen' | 'you' | null {
+  const s = app.settings;
+  if (s.practiceGuitar === 'off') return null;
+  if (s.practiceGuitar === 'along') return 'listen';
+  return patternStartBar !== null && bar >= patternStartBar && bar - patternStartBar < exampleBars(s.strokes) ? 'listen' : 'you';
 }
 
 function renderNext() {
@@ -283,8 +340,23 @@ function renderActions() {
       preview.state !== 'stopped' ? '<button class="btn small" id="pr-reset" title="Reset preview to bar 1">↺ Reset</button>' : ''
     }`;
   }
-  el.innerHTML = `${primary}${secondary}<div class="vsep"></div>${switchHtml('pr-grading', 'Grading', s.grading)}${switchHtml('pr-click', 'Click sound', s.clickSound)}${switchHtml('pr-flash', 'Visual flash', s.flash)}`;
+  const gtr = `<div class="ctl gtr-ctl" title="The Listen guitar plays with the guide (never while recording). It uses the chords and sound set on the Listen page."><span class="lbl">Guitar</span><div class="seg" id="pr-gtr">${(
+    [['off', 'Off'], ['along', 'Play along'], ['example', 'Example first']] as const
+  )
+    .map(([v, l]) => `<button data-gtr="${v}" aria-pressed="${s.practiceGuitar === v}">${l}</button>`)
+    .join('')}</div></div>`;
+  el.innerHTML = `${primary}${secondary}<div class="vsep"></div>${gtr}${switchHtml('pr-grading', 'Grading', s.grading)}${switchHtml('pr-click', 'Click sound', s.clickSound)}${switchHtml('pr-flash', 'Visual flash', s.flash)}`;
   ($('#pr-grading') as HTMLInputElement).disabled = app.inTake || app.calibrating || app.connecting;
+  $$('#pr-gtr button').forEach((b) =>
+    b.addEventListener('click', () => {
+      s.practiceGuitar = b.dataset.gtr as typeof s.practiceGuitar;
+      save();
+      if (s.practiceGuitar === 'off') guitar.silence();
+      else void guitar.prepare(guitarChords(), guitarTone());
+      patternStartBar = null; // an example starts from the next bar
+      renderActions();
+    }),
+  );
   $('#pr-grading').addEventListener('change', (e) => {
     s.grading = (e.target as HTMLInputElement).checked;
     save();
@@ -305,7 +377,6 @@ function renderActions() {
   });
   $('#pr-reset')?.addEventListener('click', () => {
     preview.reset();
-    advancedAtBar = -1;
     resetLive();
     renderActions();
   });
@@ -632,14 +703,14 @@ const setStrips = (bar: number, pos: number) => setPatternPosition($('#pr-strip-
  * Plain practice with a random pattern queued: move on to it every N bars, exactly on a bar line
  * (N is even, so a 2-bar pattern always starts on its first bar), and count down to it.
  */
-function autoAdvance(bar: number, pos: number) {
+function autoAdvance(bar: number) {
   const s = app.settings;
   const every = s.random.changeEvery;
-  if (!upNext || s.grading || !every) return;
-  if (pos === 0 && bar > 0 && bar % every === 0 && advancedAtBar !== bar) {
-    advancedAtBar = bar;
-    useNext();
+  if (switchAtBar !== null && bar >= switchAtBar && shownSwitch !== switchAtBar) {
+    shownSwitch = switchAtBar;
+    useNext(false);
   }
+  if (!upNext || s.grading || !every) return;
   const left = every - (bar % every);
   const el = $('#pr-next-in');
   const text = left === 1 ? 'next pattern after this bar' : `next pattern in ${left} bars`;
@@ -789,8 +860,10 @@ export function updatePracticeLive(): void {
     applyFlash(stage, now - cur.time < 0.09, cur.pos === 0);
   } else {
     showOverlay(null);
-    autoAdvance(cur.bar, cur.pos);
-    setText('#pr-bar', app.settings.grading ? `Preview · bar ${cur.bar + 1}` : `Bar ${cur.bar + 1}`);
+    autoAdvance(cur.bar);
+    const phase = guitarPhase(cur.bar);
+    const who = phase === 'listen' && app.settings.practiceGuitar === 'example' ? ' · 🎧 Listen' : phase === 'you' ? ' · Your turn' : '';
+    setText('#pr-bar', `${app.settings.grading ? 'Preview · bar' : 'Bar'} ${cur.bar + 1}${who}`);
     setStrips(cur.bar, cur.pos);
     setBeat(Math.floor(cur.pos / 2));
     applyFlash(stage, cur.pos % 2 === 0 && now - cur.time < 0.09, cur.pos === 0);

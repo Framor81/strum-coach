@@ -20,6 +20,10 @@ export class PreviewMetronome {
   private timer = 0;
   private group: GainNode | null = null;
   private resumePos = 0;
+  /** Called as each pattern slot is scheduled (about 0.12 s ahead), e.g. to schedule a guitar stroke with it. */
+  onSlot: ((e: { time: number; pos: number; bar: number }) => void) | null = null;
+  /** Called when the guide starts, pauses or resets. */
+  onRestart: (() => void) | null = null;
 
   constructor(
     private engine: AudioEngine,
@@ -34,6 +38,7 @@ export class PreviewMetronome {
     this.clock = new PatternClock(this.engine.ctx.currentTime + 0.15, this.resumePos);
     this.events = [];
     this.state = 'running';
+    this.onRestart?.();
     this.tick();
     this.timer = window.setInterval(() => this.tick(), 25);
   }
@@ -52,6 +57,7 @@ export class PreviewMetronome {
         if (e.pos % 2 === 0) this.engine.click(this.group, e.time, e.pos === 0 ? 'bar' : 'beat', s.clickPitch);
         else if (s.clickOnAnd) this.engine.click(this.group, e.time, 'and', s.clickPitch);
         this.events.push({ kind: 'slot', time: e.time, pos: e.pos, bar: e.bar });
+        this.onSlot?.({ time: e.time, pos: e.pos, bar: e.bar });
       }
     }
     if (this.events.length > 64) this.events.splice(0, this.events.length - 64);
@@ -81,6 +87,7 @@ export class PreviewMetronome {
   }
 
   private halt() {
+    this.onRestart?.();
     clearInterval(this.timer);
     this.group?.disconnect(); // silences every click already scheduled
     this.group = null;

@@ -520,3 +520,10 @@ table.formula td { padding: 3px 12px 3px 0; }
 .up-next-pattern .strip.mini { max-width: 560px; }
 .strip.mini .cell .kind { display: none; }
 .strip.mini .cell.accent .count::after { content: '>'; font-size: 0.75em; margin-left: 1px; }
+
+/* Listen: random patterns and "your turn" */
+.ls-random { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ls-upnext { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ls-upnext .k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.ls-turn { min-height: 1.6em; font-weight: 700; color: var(--ink-2); }
+.ls-turn.you { color: var(--accent); }

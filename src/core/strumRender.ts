@@ -123,7 +123,8 @@ export function renderStrumming(opts: {
     const onBeatOne = e.slot % slotsPerBar === 0;
     // The electric is strummed lightly, the way mellow clean parts are played.
     const accented = opts.accents?.[e.slot] ?? false;
-    const base = Math.min(1, (down ? (onBeatOne ? 0.95 : 0.82) : 0.6) * (electric ? 0.85 : 1) * (accented ? 1.45 : 1) * (1 + 0.08 * rand()));
+    // Plain strums leave headroom so an accent (on any beat) really is harder.
+    const base = Math.min(1, (down ? (onBeatOne ? 0.95 : 0.82) : 0.6) * 0.75 * (electric ? 0.85 : 1) * (accented ? 1.5 : 1) * (1 + 0.08 * rand()));
     // A harder strum crosses the strings faster: about 25 ms across six strings when gentle, 15 ms when hard.
     const spread = (down ? 0.0062 - 0.0032 * base : 0.0042) * (1 + 0.15 * rand());
     const pick = down ? 0.14 + 0.02 * rand() : 0.09 + 0.01 * rand();
@@ -203,4 +204,36 @@ export function renderStrumming(opts: {
     for (let k = 0; k < buf.length; k++) clicks[(((at + k) % n) + n) % n] += buf[k];
   }
   return { sampleRate: sr, loopSeconds, guitar, room, roomLevel: electric ? 0.7 : 0.45, clicks, events, bars, barsPerChord };
+}
+
+export type KitHit = 'D' | 'U' | '>D' | '>U' | 'X';
+export const KIT_HITS: KitHit[] = ['D', 'U', '>D', '>U', 'X'];
+const KIT_SLOT_S = 1.5;
+
+/**
+ * Single strums of one chord (down, up, accented down/up, slap), for playing along with a live
+ * metronome. They're cut from one render so they share its levels: accents stay louder than plain
+ * strums and ups lighter than downs. Each includes the room, mixed to mono. About 1.4 s long; the
+ * player damps a strum when the next one starts.
+ */
+export function renderStrumKit(opts: { sampleRate: number; chord: ChordShape; tone?: GuitarTone }): Record<KitHit, Float32Array<ArrayBuffer>> {
+  const sr = opts.sampleRate;
+  // One hit per slot, 1.5 s apart (a bar at 20 BPM), in the order of KIT_HITS.
+  const slots: StrumMark[] = ['D', 'U', 'D', 'U', 'X', null, null, null];
+  const accents = [false, false, true, true, false, false, false, false];
+  const r = renderStrumming({ sampleRate: sr, slots, slotsPerBar: 8, bpm: 60 / (2 * KIT_SLOT_S), chords: [opts.chord], barsPerChord: 1, accents, tone: opts.tone, seed: 5 });
+  const len = Math.round((KIT_SLOT_S - 0.05) * sr);
+  const fade = Math.round(0.04 * sr);
+  const kit = {} as Record<KitHit, Float32Array<ArrayBuffer>>;
+  KIT_HITS.forEach((hit, i) => {
+    const from = Math.round(i * KIT_SLOT_S * sr);
+    const out = new Float32Array(len);
+    for (let k = 0; k < len; k++) {
+      const j = from + k;
+      const v = r.guitar[j] + (r.roomLevel * (r.room[0][j] + r.room[1][j])) / 2;
+      out[k] = k > len - fade ? (v * (len - k)) / fade : v;
+    }
+    kit[hit] = out;
+  });
+  return kit;
 }

@@ -98,3 +98,16 @@ describe('slaps and accents in the Listen guitar', () => {
     expect(peak(5 * slot) / peak(7 * slot)).toBeGreaterThan(1.2 * (peakPlain(5 * slot) / peakPlain(7 * slot))); // accented 3& vs plain 4&
   });
 });
+
+import { renderStrumKit } from '../src/core/strumRender';
+describe('strum kit for playing along', () => {
+  it('accents louder than plain strums, ups lighter than downs, the slap short and dry', () => {
+    const kit = renderStrumKit({ sampleRate: SR, chord: CHORD_BY_ID.get('G')! });
+    const rms = (x: Float32Array, a = 0, b = 0.25) => Math.sqrt(x.slice(Math.round(a * SR), Math.round(b * SR)).reduce((t, v) => t + v * v, 0) / ((b - a) * SR));
+    expect(rms(kit['>D'])).toBeGreaterThan(rms(kit.D) * 1.2);
+    expect(rms(kit['>U'])).toBeGreaterThan(rms(kit.U) * 1.2);
+    expect(rms(kit.U)).toBeLessThan(rms(kit.D));
+    expect(rms(kit.X, 0.4, 1)).toBeLessThan(rms(kit.D, 0.4, 1) * 0.3); // nothing rings after a slap
+    expect(judgeChord(analyzeChord(kit.D.slice(Math.round(0.08 * SR), Math.round(0.7 * SR)), SR), CHORD_BY_ID.get('G')!).verdict).not.toBe('wrong');
+  });
+});

@@ -29,6 +29,11 @@ export interface Settings {
   strokeMarks: import('../core/patterns').StrokeMark[];
   /** Off = plain practice: the guide plays, nothing is recorded or scored. */
   grading: boolean;
+  /**
+   * The Listen guitar during practice (never while recording): 'along' plays every stroke with you;
+   * 'example' plays each new pattern first, then leaves you to play it from memory.
+   */
+  practiceGuitar: 'off' | 'along' | 'example';
   /** Random patterns: difficulty, and in plain practice how many bars before moving to the next (0 = when you choose). */
   random: { difficulty: 'easy' | 'medium' | 'hard'; changeEvery: 0 | 4 | 8 };
   /** Audio input: 'auto' (a USB guitar if plugged in, else the default mic) or a deviceId. */
@@ -52,6 +57,8 @@ export interface ListenSettings {
   guitarVolume: number;
   guitar: 'acoustic' | 'electric';
   brightness: 'warm' | 'medium' | 'bright';
+  /** Random patterns on Listen: difficulty, loops before the next one (0 = when you choose), and hear-then-play. */
+  random: { difficulty: 'easy' | 'medium' | 'hard'; changeAfter: 0 | 1 | 2 | 4; yourTurn: boolean };
 }
 
 export interface ChordSettings {
@@ -100,8 +107,9 @@ const DEFAULTS: Settings = {
   inputLabel: '',
   strokeMarks: Array(8).fill(null),
   grading: true,
+  practiceGuitar: 'off',
   random: { difficulty: 'easy', changeEvery: 4 },
-  listen: { pattern: 'D D U U DU U DU U DU', slotsPerBar: 8, bpm: 119, chords: 'A A Amaj7 Dmaj7 D7', barsPerChord: 0, click: true, guitarVolume: 0.9, guitar: 'acoustic', brightness: 'warm' },
+  listen: { pattern: 'D D U U DU U DU U DU', slotsPerBar: 8, bpm: 119, chords: 'A A Amaj7 Dmaj7 D7', barsPerChord: 0, click: true, guitarVolume: 0.9, guitar: 'acoustic', brightness: 'warm', random: { difficulty: 'easy', changeAfter: 2, yourTurn: false } },
   chords: {
     source: 'chosen',
     chosen: [...MY_LIST],
@@ -135,6 +143,7 @@ export function loadSettings(): Settings {
     s.offsetMs = clamp(Number(s.offsetMs) || 0, -150, 250);
     s.strokeMarks = cleanMarks(s.strokes, Array.isArray(s.strokeMarks) ? s.strokeMarks : []);
     s.grading = s.grading !== false;
+    s.practiceGuitar = s.practiceGuitar === 'along' || s.practiceGuitar === 'example' ? s.practiceGuitar : 'off';
     const rnd = (s.random ?? {}) as Partial<Settings['random']>;
     s.random = {
       difficulty: rnd.difficulty === 'medium' || rnd.difficulty === 'hard' ? rnd.difficulty : 'easy',
@@ -152,6 +161,12 @@ export function loadSettings(): Settings {
     ls.guitarVolume = clamp(Number(ls.guitarVolume) || 0, 0, 1);
     ls.guitar = ls.guitar === 'electric' ? 'electric' : 'acoustic';
     ls.brightness = ls.brightness === 'medium' || ls.brightness === 'bright' ? ls.brightness : 'warm';
+    const lr = (ls.random ?? {}) as Partial<ListenSettings['random']>;
+    ls.random = {
+      difficulty: lr.difficulty === 'medium' || lr.difficulty === 'hard' ? lr.difficulty : 'easy',
+      changeAfter: lr.changeAfter === 0 || lr.changeAfter === 1 || lr.changeAfter === 4 ? lr.changeAfter : 2,
+      yourTurn: !!lr.yourTurn,
+    };
     s.listen = ls;
     const ch = { ...structuredClone(DEFAULTS.chords), ...(s.chords ?? {}) };
     const valid = (ids: unknown) => (Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && CHORD_BY_ID.has(x)) : []);
