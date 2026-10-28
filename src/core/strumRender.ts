@@ -1,14 +1,17 @@
 // Render a strum pattern over a chord progression as guitar audio, for listening ("what should
-// this sound like?"). Karplus–Strong strings, voiced from the real chord shapes:
+// this sound like?"). The acoustic-guitar voice is in guitarSynth.ts; this file decides who plays
+// what and when, voiced from the real chord shapes:
 //  - downstrokes hit every sounded string low→high; upstrokes hit the top 3–4 strings high→low,
-//    a little softer (as a real hand does);
+//    a little softer and brighter, picked nearer the bridge (as a real hand does);
+//  - harder strums sweep the strings faster; every strum varies a little in force and speed;
 //  - beat 1 is accented slightly;
 //  - a string rings until it's struck again; at a chord change the fretting hand lifts, so
 //    everything still ringing is damped;
 //  - the loop is seamless: the ringing tail of the last strum wraps around to the start.
 
 import { OPEN_STRINGS_MIDI, type ChordShape } from './chords';
-import { pluck, rng, synthClick, CLICK_PEAK_S } from './synth';
+import { applyBody, pickScrape, roomReverb, strikeString } from './guitarSynth';
+import { rng, synthClick, CLICK_PEAK_S } from './synth';
 import type { StrumMark, SlotsPerBar } from './strumText';
 
 export interface StrumEvent {
@@ -27,6 +30,8 @@ export interface RenderedStrumming {
   loopSeconds: number;
   /** Guitar and metronome are separate so their volumes can change while playing. */
   guitar: Float32Array<ArrayBuffer>;
+  /** The room's reverb on the guitar (wet only), left and right, played under the dry guitar. */
+  room: [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>];
   clicks: Float32Array<ArrayBuffer>;
   /** Every grid position in the loop (including ghosts), in time order. */
   events: StrumEvent[];
@@ -37,9 +42,7 @@ export interface RenderedStrumming {
 /** Bars each chord lasts; 0 means "one full pass of the pattern". Loops stay under this. */
 export const MAX_LOOP_BARS = 64;
 
-const DOWN_SPREAD_S = 0.0045;
-const UP_SPREAD_S = 0.0035;
-const DAMP_S = 0.025;
+const DAMP_S = 0.03;
 
 export function renderStrumming(opts: {
   sampleRate: number;
@@ -73,7 +76,7 @@ export function renderStrumming(opts: {
   }
 
   // Each string's hits: start sample, level. A hit lasts until the next hit on that string or a chord change.
-  type Hit = { at: number; level: number; midi: number };
+  type Hit = { at: number; level: number; midi: number; pick: number };
   const hits: Hit[][] = [[], [], [], [], [], []];
   const dampAt: number[][] = [[], [], [], [], [], []];
   let prevChord = -2;
@@ -87,11 +90,14 @@ export function renderStrumming(opts: {
     // Upstrokes catch the top few strings; downstrokes all of them.
     const strings = down ? sounded : sounded.slice(-Math.min(sounded.length, 3 + (rand() > 0.3 ? 1 : 0))).reverse();
     const onBeatOne = e.slot % slotsPerBar === 0;
-    const base = (down ? (onBeatOne ? 1 : 0.85) : 0.62) * (1 + 0.06 * rand());
+    const base = Math.min(1, (down ? (onBeatOne ? 0.95 : 0.82) : 0.6) * (1 + 0.08 * rand()));
+    // A harder strum crosses the strings faster: about 25 ms across six strings when gentle, 15 ms when hard.
+    const spread = (down ? 0.0062 - 0.0032 * base : 0.0042) * (1 + 0.15 * rand());
+    const pick = down ? 0.14 + 0.02 * rand() : 0.09 + 0.01 * rand();
     strings.forEach((s, k) => {
-      const at = Math.round((e.time + k * (down ? DOWN_SPREAD_S : UP_SPREAD_S)) * sr);
+      const at = Math.round((e.time + k * spread) * sr);
       // Strings later in the sweep are hit a little softer.
-      hits[s].push({ at, level: base * (1 - 0.05 * k), midi: OPEN_STRINGS_MIDI[s] + (ch.frets[s] as number) });
+      hits[s].push({ at, level: base * (1 - 0.05 * k), midi: OPEN_STRINGS_MIDI[s] + (ch.frets[s] as number), pick });
     });
   }
 
@@ -107,23 +113,27 @@ export function renderStrumming(opts: {
       const end = Math.min(nextHit, nextDamp, h.at + ring);
       const len = Math.max(1, end - h.at + fade);
       const f = 440 * Math.pow(2, (h.midi - 69) / 12);
-      // Low strings sustain longer than high ones; the pitch correction offsets KS's half-sample delay.
-      const decay = 0.9975 + 0.0015 * Math.min(1, 110 / f);
-      const tone = pluck(f * (1 + 0.5 / (sr / f)), sr, len / sr, rand, decay);
+      // Low strings ring longer: about 7 s on the low E, 4 s on the high e.
+      const tone = strikeString({ freq: f, sampleRate: sr, samples: len, velocity: h.level, pickPosition: h.pick, t60: 7 * Math.pow(82.4 / f, 0.35), rand });
       for (let k = 0; k < tone.length; k++) {
         const env = k > end - h.at ? 1 - (k - (end - h.at)) / fade : 1;
-        guitar[(h.at + k) % n] += tone[k] * h.level * 0.18 * Math.max(0, env);
+        guitar[(h.at + k) % n] += tone[k] * 0.18 * Math.max(0, env);
       }
+      const scrape = pickScrape(sr, h.level, rand);
+      for (let k = 0; k < scrape.length; k++) guitar[(h.at + k) % n] += scrape[k] * 0.05;
     });
   }
-  // Gentle low-pass for a rounder acoustic tone, then normalise.
-  const a = Math.exp((-2 * Math.PI * 5200) / sr);
+  applyBody(guitar, sr);
+  // Only the harshest top end is rolled off: the strings are already shaped by the pick.
+  const a = Math.exp((-2 * Math.PI * 9000) / sr);
   let y = 0;
   for (let k = 0; k < n; k++) guitar[k] = y = (1 - a) * guitar[k] + a * y;
   let peak = 0;
   for (let k = 0; k < n; k++) peak = Math.max(peak, Math.abs(guitar[k]));
-  const g = 0.7 / (peak || 1);
+  // Peaks are sharper than the old tone's (real pick attacks), so this lands at a similar loudness.
+  const g = 0.9 / (peak || 1);
   for (let k = 0; k < n; k++) guitar[k] *= g;
+  const room = roomReverb(guitar, sr);
 
   // Metronome on each beat (higher on beat 1), aligned so the click peaks on the beat.
   const clicks = new Float32Array(n);
@@ -135,5 +145,5 @@ export function renderStrumming(opts: {
     const at = Math.round(b * (60 / bpm) * sr) - peakOff;
     for (let k = 0; k < buf.length; k++) clicks[(((at + k) % n) + n) % n] += buf[k];
   }
-  return { sampleRate: sr, loopSeconds, guitar, clicks, events, bars, barsPerChord };
+  return { sampleRate: sr, loopSeconds, guitar, room, clicks, events, bars, barsPerChord };
 }

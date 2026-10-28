@@ -1,8 +1,11 @@
 import type { RenderedStrumming, StrumEvent } from '../core/strumRender';
 import type { AudioEngine } from './audio';
 
+/** How loud the room's reverb is under the dry guitar. */
+export const ROOM_LEVEL = 0.45;
+
 /**
- * Plays a rendered strumming loop (guitar + metronome as two looping buffers started together)
+ * Plays a rendered strumming loop (dry guitar, its stereo room, and the metronome: looping buffers started together)
  * and reports which grid position is sounding, on the audible clock, for the visuals.
  */
 export class StrumPlayer {
@@ -11,6 +14,7 @@ export class StrumPlayer {
   private startAt = 0;
   private sources: AudioBufferSourceNode[] = [];
   private guitarGain: GainNode | null = null;
+  private roomGain: GainNode | null = null;
   private clickGain: GainNode | null = null;
 
   constructor(private engine: AudioEngine) {}
@@ -20,19 +24,24 @@ export class StrumPlayer {
     await this.engine.init();
     this.stopSources();
     const ctx = this.engine.ctx;
-    const buf = (data: Float32Array<ArrayBuffer>) => {
-      const b = new AudioBuffer({ length: data.length, sampleRate: r.sampleRate, numberOfChannels: 1 });
-      b.copyToChannel(data, 0);
+    const buf = (...channels: Float32Array<ArrayBuffer>[]) => {
+      const b = new AudioBuffer({ length: channels[0].length, sampleRate: r.sampleRate, numberOfChannels: channels.length });
+      channels.forEach((c, i) => b.copyToChannel(c, i));
       return b;
     };
     this.guitarGain = new GainNode(ctx, { gain: vol.guitar });
+    this.roomGain = new GainNode(ctx, { gain: vol.guitar * ROOM_LEVEL });
     this.clickGain = new GainNode(ctx, { gain: vol.click });
-    this.guitarGain.connect(ctx.destination);
-    this.clickGain.connect(ctx.destination);
+    for (const g of [this.guitarGain, this.roomGain, this.clickGain]) g.connect(ctx.destination);
     const offset = (((fromFraction % 1) + 1) % 1) * r.loopSeconds;
     const when = ctx.currentTime + 0.12;
-    for (const [data, gain] of [[r.guitar, this.guitarGain], [r.clicks, this.clickGain]] as const) {
-      const src = new AudioBufferSourceNode(ctx, { buffer: buf(data), loop: true });
+    const tracks = [
+      [buf(r.guitar), this.guitarGain],
+      [buf(...r.room), this.roomGain],
+      [buf(r.clicks), this.clickGain],
+    ] as const;
+    for (const [buffer, gain] of tracks) {
+      const src = new AudioBufferSourceNode(ctx, { buffer, loop: true });
       src.connect(gain);
       src.start(when, offset);
       this.sources.push(src);
@@ -45,6 +54,7 @@ export class StrumPlayer {
   setVolumes(vol: { guitar: number; click: number }): void {
     const t = this.engine.ready ? this.engine.ctx.currentTime : 0;
     this.guitarGain?.gain.setTargetAtTime(vol.guitar, t, 0.02);
+    this.roomGain?.gain.setTargetAtTime(vol.guitar * ROOM_LEVEL, t, 0.02);
     this.clickGain?.gain.setTargetAtTime(vol.click, t, 0.02);
   }
 
@@ -86,6 +96,7 @@ export class StrumPlayer {
     }
     this.sources = [];
     this.guitarGain?.disconnect();
+    this.roomGain?.disconnect();
     this.clickGain?.disconnect();
   }
 }
