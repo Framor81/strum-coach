@@ -1,10 +1,12 @@
-import { BEATS_PER_BAR, COUNT_LABELS, SLOTS_PER_BAR, directionOf, type Direction, type Stroke } from './patterns';
+import { BEATS_PER_BAR, COUNT_LABELS, SLOTS_PER_BAR, directionOf, patternBars, type Direction, type Stroke } from './patterns';
 
 /** One eighth-note position in a take. Times are AudioContext seconds (when the click is scheduled). */
 export interface Slot {
   index: number; // 0-based across the whole take
   bar: number; // 0-based
   pos: number; // 0..7 within the bar
+  /** Position within the pattern: equals `pos` for 1-bar patterns, 0..15 for 2-bar ones. */
+  patternPos: number;
   time: number; // scheduled (click) time
   dur: number; // eighth-note duration in seconds at this slot's tempo
   stroke: Stroke;
@@ -68,17 +70,21 @@ export function buildTakeSchedule(opts: {
   for (let i = 0; i < countInBeats; i++) countIn.push({ beat: i, time: startTime + i * beat });
   const first = startTime + countInBeats * beat;
   const slots: Slot[] = [];
+  const pb = patternBars(strokes);
   for (let b = 0; b < bars; b++) {
     for (let p = 0; p < SLOTS_PER_BAR; p++) {
       const index = b * SLOTS_PER_BAR + p;
+      // A 2-bar pattern alternates: take bars 1, 3, 5… use its first bar, 2, 4, 6… its second.
+      const patternPos = (b % pb) * SLOTS_PER_BAR + p;
       slots.push({
         index,
         bar: b,
         pos: p,
+        patternPos,
         // Multiply rather than accumulate so long takes don't drift from float error.
         time: first + index * dur,
         dur,
-        stroke: strokes[p],
+        stroke: strokes[patternPos],
         direction: directionOf(p),
         label: COUNT_LABELS[p],
       });

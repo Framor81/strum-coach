@@ -53,3 +53,29 @@ export function setStripPosition(strip: HTMLElement | null, pos: number): void {
   strip.dataset.now = String(pos);
   strip.querySelectorAll('.cell').forEach((c, i) => c.classList.toggle('now', i === pos));
 }
+
+/**
+ * A whole pattern: one strip per bar (two for a 2-bar pattern, labelled), ids `${idPrefix}-0`, `-1`.
+ * Editable cells carry their index in the whole pattern as `data-index`.
+ */
+export function patternStripsHtml(strokes: Stroke[], opts: { idPrefix: string; editable?: boolean; size?: 'lg' | 'md' }): string {
+  const bars = Math.max(1, Math.round(strokes.length / 8));
+  return Array.from({ length: bars }, (_, b) => {
+    const html = patternStripHtml(strokes.slice(b * 8, b * 8 + 8), { id: `${opts.idPrefix}-${b}`, editable: opts.editable, size: bars > 1 && opts.size !== 'md' ? 'md' : opts.size });
+    return `${bars > 1 ? `<div class="strip-bar-label">Bar ${b + 1}</div>` : ''}${html.replace(/data-pos="(\d)"/g, (_, p) => `data-pos="${p}" data-index="${b * 8 + Number(p)}"`)}`;
+  }).join('');
+}
+
+/** A compact one-line preview of a pattern of any length (presets list). */
+export function miniPatternHtml(strokes: Stroke[]): string {
+  const labels = strokes.map((_, i) => COUNT_LABELS[i % 8]);
+  return patternStripHtml(strokes, { size: 'md', labels }).replace('class="strip md', `class="strip md mini${strokes.length > 8 ? ' two-bar' : ''}`);
+}
+
+/** Highlight `pos` on the strip for take/preview bar `bar` (a 2-bar pattern alternates strips); -1 clears. */
+export function setPatternPosition(container: Element | null, bar: number, pos: number): void {
+  if (!container) return;
+  const strips = container.querySelectorAll<HTMLElement>('.strip');
+  const which = bar < 0 ? -1 : bar % strips.length;
+  strips.forEach((s, i) => setStripPosition(s, i === which ? pos : -1));
+}

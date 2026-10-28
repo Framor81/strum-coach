@@ -68,7 +68,8 @@ export class PreviewMetronome {
   pause(): void {
     if (this.state !== 'running') return;
     const cur = this.current();
-    this.resumePos = cur && cur.kind === 'slot' ? (cur.pos + 1) % 8 : this.resumePos;
+    // Remember the bar too (mod 2), so a 2-bar pattern resumes in the right bar.
+    this.resumePos = cur && cur.kind === 'slot' ? ((cur.bar % 2) * 8 + cur.pos + 1) % 16 : this.resumePos;
     this.halt();
     this.state = 'paused';
   }

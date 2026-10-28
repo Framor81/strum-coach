@@ -1,4 +1,5 @@
-// Strumming patterns for 4/4 with eighth-note subdivisions (8 positions per bar).
+// Strumming patterns for 4/4 with eighth-note subdivisions (8 positions per bar), one or two bars
+// long (a 2-bar pattern is 16 strokes: bar 1 then bar 2).
 // Even positions (1, 2, 3, 4) are downstrokes, odd positions (&) are upstrokes.
 // The hand moves on every position; only "strum" positions should make sound.
 
@@ -8,15 +9,23 @@ export type Direction = 'down' | 'up';
 export const SLOTS_PER_BAR = 8;
 export const BEATS_PER_BAR = 4;
 export const COUNT_LABELS = ['1', '&', '2', '&', '3', '&', '4', '&'] as const;
+export const MAX_PATTERN_BARS = 2;
+
+/** How many bars a pattern spans (1 or 2). */
+export function patternBars(strokes: readonly unknown[]): number {
+  return Math.max(1, Math.round(strokes.length / SLOTS_PER_BAR));
+}
 
 export function directionOf(pos: number): Direction {
   return pos % 2 === 0 ? 'down' : 'up';
 }
 
-/** Human label for a position, e.g. "2" or "2&". */
+/** Human label for a position, e.g. "2" or "2&"; positions in a pattern's second bar say so ("2& of bar 2"). */
 export function positionName(pos: number): string {
-  const beat = Math.floor(pos / 2) + 1;
-  return pos % 2 === 0 ? String(beat) : `${beat}&`;
+  const inBar = pos % SLOTS_PER_BAR;
+  const beat = Math.floor(inBar / 2) + 1;
+  const name = inBar % 2 === 0 ? String(beat) : `${beat}&`;
+  return pos >= SLOTS_PER_BAR ? `${name} of bar ${Math.floor(pos / SLOTS_PER_BAR) + 1}` : name;
 }
 
 export interface Pattern {
@@ -73,6 +82,25 @@ export const PRESETS: Pattern[] = [
   },
 ];
 
+/** Two-bar patterns: the second bar answers the first. */
+PRESETS.push(
+  {
+    id: 'folk-two-bar',
+    name: 'Folk pop, 2 bars (D DU UDU | U DU UDU)',
+    strokes: [S, G, S, S, G, S, S, S, G, S, S, S, G, S, S, S],
+    summary:
+      'Bar 1 is the classic "D, DU, UDU". Bar 2 skips the downstroke on beat 1 and goes straight into "U, DU, UDU", so the bar line floats. Typed as letters it is "D D U U DU U DU U DU".',
+    focus: 'Beat 1 of bar 2 is a ghost: swing down past the strings and catch the "1&" upstroke on time.',
+  },
+  {
+    id: 'downs-then-eighths',
+    name: 'Downs, then eighths (2 bars)',
+    strokes: [S, G, S, G, S, G, S, G, S, S, S, S, S, S, S, S],
+    summary: 'Bar 1 is four downstrokes; bar 2 doubles up into straight eighths. A good builder for switching density without changing the hand motion.',
+    focus: 'Your hand moves the same in both bars; only whether it touches the strings on the "&"s changes.',
+  },
+);
+
 export function strokesEqual(a: Stroke[], b: Stroke[]): boolean {
   return a.length === b.length && a.every((s, i) => s === b[i]);
 }
@@ -88,16 +116,18 @@ export function describePattern(strokes: Stroke[]): { title: string; summary: st
   const downs = strokes.filter((s, i) => s === 'strum' && directionOf(i) === 'down').length;
   const ups = strums - downs;
   const ghosts = strokes.length - strums;
-  const stats = `${strums} audible strum${strums === 1 ? '' : 's'} (${downs} down, ${ups} up) and ${ghosts} ghost stroke${ghosts === 1 ? '' : 's'} per bar`;
+  const bars = patternBars(strokes);
+  const stats = `${strums} audible strum${strums === 1 ? '' : 's'} (${downs} down, ${ups} up) and ${ghosts} ghost stroke${ghosts === 1 ? '' : 's'} ${bars > 1 ? `over ${bars} bars` : 'per bar'}`;
   if (preset) return { title: preset.name, summary: preset.summary, focus: preset.focus, stats };
 
   const ghostNames = strokes.map((s, i) => (s === 'ghost' ? positionName(i) : null)).filter(Boolean);
+  const length = bars > 1 ? `${bars}-bar pattern` : 'pattern';
   const summary =
     ghosts === 0
-      ? 'Custom pattern: every position is strummed.'
+      ? `Custom ${length}: every position is strummed.`
       : strums === 0
-        ? 'Custom pattern: all ghost strokes. Nothing should sound. Use this to practice silent motion (grading needs at least one audible strum).'
-        : `Custom pattern: ghost strokes on ${ghostNames.join(', ')}. Your hand keeps moving down on the numbers and up on the "&"s and only touches the strings on the solid positions.`;
+        ? `Custom ${length}: all ghost strokes. Nothing should sound. Use this to practice silent motion (grading needs at least one audible strum).`
+        : `Custom ${length}: ghost strokes on ${ghostNames.join(', ')}. Your hand keeps moving down on the numbers and up on the "&"s and only touches the strings on the solid positions.`;
   return {
     title: 'Custom pattern',
     summary,

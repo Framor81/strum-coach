@@ -493,3 +493,12 @@ table.formula td { padding: 3px 12px 3px 0; }
 #ls-pattern select, #ls-chords select { font: inherit; color: var(--ink); background: var(--card-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 6px 10px; max-width: 100%; }
 #ls-read code { font-size: 0.95em; color: var(--ink); }
 .ls-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 10px; }
+
+/* Two-bar patterns */
+.strip-bar-label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; margin: 10px 0 6px; }
+.strip-bar-label:first-child { margin-top: 0; }
+.stage-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dotchart.two-bar .col:nth-child(9) { border-left: 2px solid var(--line-2); }
+.dotchart.two-bar ~ .dot-labels { font-size: 0.75rem; }
+.dot-bars { display: grid; grid-template-columns: 1fr 1fr; text-align: center; color: var(--muted); font-size: 0.75rem; margin-top: 2px; }
+.strip.mini.two-bar .cell:nth-child(9) { border-left: 2px solid var(--line-2); }

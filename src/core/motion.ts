@@ -175,7 +175,7 @@ export function cameraNotes(m: MotionAnalysis | null, slots: Slot[]): CameraFind
     if (c.stalls.length >= 2) {
       const byPos = new Map<number, number>();
       for (const i of c.stalls) {
-        const p = slots.find((s) => s.index === i)!.pos;
+        const p = slots.find((s) => s.index === i)!.patternPos;
         byPos.set(p, (byPos.get(p) ?? 0) + 1);
       }
       const list = [...byPos.entries()].map(([p, n]) => `"${positionName(p)}" ×${n}`).join(', ');

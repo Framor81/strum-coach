@@ -107,8 +107,8 @@ Two real takes (115 BPM, folk pattern, medium click, speakers), re-analysed with
 - **Next:** store score summaries (not audio) in IndexedDB, showing trends per pattern and tempo, recurring late positions, and per-chord accuracy over weeks.
 
 ### 10. Song mode: later
-- **Partly done:** progression mode plays a chord sequence untimed.
-- **Next:** add a strum pattern, with the chord changing every bar.
+- **Partly done:** progression mode plays a chord sequence untimed; Listen plays a pattern over a chord progression; strumming patterns can be 2 bars.
+- **Next:** a song is a list of sections (verse, chorus…), each a pattern plus chords per bar. Play it along with the Listen guitar, then record and grade the whole song: timing from the strum detector on every slot, and chord identity from the chord model at each chord change.
 - It reuses both graders: timing from the strum detector, chord identity from the chord model at each bar's first strum.
 
 ## Sources

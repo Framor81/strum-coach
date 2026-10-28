@@ -118,7 +118,7 @@ export function loadSettings(): Settings {
     const s = { ...structuredClone(DEFAULTS), ...JSON.parse(raw) } as Settings;
     s.bpm = clamp(Math.round(s.bpm) || DEFAULTS.bpm, MIN_BPM, MAX_BPM);
     if (!BAR_CHOICES.includes(s.bars)) s.bars = DEFAULTS.bars;
-    if (!Array.isArray(s.strokes) || s.strokes.length !== 8 || s.strokes.some((x) => x !== 'strum' && x !== 'ghost')) s.strokes = [...DEFAULTS.strokes];
+    if (!Array.isArray(s.strokes) || (s.strokes.length !== 8 && s.strokes.length !== 16) || s.strokes.some((x) => x !== 'strum' && x !== 'ghost')) s.strokes = [...DEFAULTS.strokes];
     if (s.arrowPalette !== 'green-red' && s.arrowPalette !== 'amber-blue') s.arrowPalette = DEFAULTS.arrowPalette;
     if (!(s.clickPitch in CLICK_PITCHES)) s.clickPitch = DEFAULTS.clickPitch;
     s.outputDelayMs = clamp(Number(s.outputDelayMs) || 0, 0, 400);

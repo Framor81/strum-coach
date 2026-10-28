@@ -1,11 +1,12 @@
-import { PRESETS, describePattern, findPreset, positionName } from '../core/patterns';
+import { PRESETS, SLOTS_PER_BAR, describePattern, findPreset, patternBars, positionName } from '../core/patterns';
+import { strumToText } from '../core/strumText';
 import { MAX_BPM, MIN_BPM, clamp, lastAtOrBefore } from '../core/timing';
 import type { TakeRecord } from '../app/session';
 import { BAR_CHOICES } from '../app/settings';
 import { addTake, app, ensureConnected, go, latestTake, notify, preview, save, session, visualNow } from '../app/state';
 import { isDeadInput } from './inputWatch';
 import { $, $$, esc } from './dom';
-import { legendHtml, patternStripHtml, setStripPosition } from './patternStrip';
+import { legendHtml, patternStripsHtml, setPatternPosition } from './patternStrip';
 import { flagsOf, disposeTake } from './sessionsView';
 import { ICONS, switchHtml } from './widgets';
 
@@ -28,6 +29,9 @@ export function renderPractice(root: HTMLElement): void {
             ${PRESETS.map((p) => `<option value="${p.id}" ${preset?.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
             ${preset ? '' : '<option value="custom" selected>Custom</option>'}
           </select>
+        </div>
+        <div class="ctl"><span class="lbl">Length</span>
+          <div class="seg" id="pr-len">${[1, 2].map((n) => `<button data-len="${n}" aria-pressed="${patternBars(s.strokes) === n}">${n} bar${n > 1 ? 's' : ''}</button>`).join('')}</div>
         </div>
         <div class="vsep"></div>
         <div class="ctl"><span class="lbl">Tempo</span>
@@ -55,7 +59,7 @@ export function renderPractice(root: HTMLElement): void {
           <div id="pr-strip-wrap"></div>
           <div class="countin-overlay hidden" id="pr-count"><div class="n"></div><div class="t"></div></div>
         </div>
-        ${legendHtml()}
+        <div class="stage-foot">${legendHtml()}<button class="btn link small" id="pr-hear" title="Open this pattern on the Listen page to hear it played over chords">Hear it on guitar →</button></div>
       </section>
 
       <div class="actions" id="pr-actions"></div>
@@ -76,17 +80,21 @@ export function renderPractice(root: HTMLElement): void {
 }
 
 function renderStrip() {
-  $('#pr-strip-wrap').innerHTML = patternStripHtml(app.settings.strokes, { id: 'pr-strip', editable: true });
-  $$('#pr-strip .cell').forEach((c) =>
+  const st = app.settings.strokes;
+  const pb = patternBars(st);
+  // One strip per pattern bar; a 2-bar pattern uses slightly smaller arrows so both fit.
+  $('#pr-strip-wrap').innerHTML = patternStripsHtml(st, { idPrefix: 'pr-strip', editable: true });
+  $$('#pr-strip-wrap .cell').forEach((c) =>
     c.addEventListener('click', () => {
       if (app.inTake || app.calibrating) return;
-      const i = Number(c.dataset.pos);
+      const i = Number(c.dataset.index);
       app.settings.strokes[i] = app.settings.strokes[i] === 'strum' ? 'ghost' : 'strum';
       save();
       renderStrip();
       syncPatternSelect();
     }),
   );
+  $$('#pr-len button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.len) === pb)));
   const d = describePattern(app.settings.strokes);
   $('#pr-sub').textContent = d.focus;
 }
@@ -100,6 +108,27 @@ function syncPatternSelect() {
 
 function bindControls() {
   const s = app.settings;
+  // Going to 2 bars starts bar 2 as a copy of bar 1, ready to change; back to 1 keeps bar 1.
+  $$('#pr-len button').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (app.inTake || app.calibrating) return;
+      const n = Number(b.dataset.len);
+      if (n === patternBars(s.strokes)) return;
+      const first = s.strokes.slice(0, SLOTS_PER_BAR);
+      s.strokes = n === 2 ? [...first, ...first] : first;
+      save();
+      renderStrip();
+      syncPatternSelect();
+    }),
+  );
+  $('#pr-hear').addEventListener('click', () => {
+    if (app.inTake || app.calibrating) return;
+    app.settings.listen.pattern = strumToText(s.strokes.map((x, i) => (x === 'strum' ? (i % 2 ? 'U' : 'D') : null)), 8);
+    app.settings.listen.slotsPerBar = 8;
+    app.settings.listen.bpm = s.bpm;
+    save();
+    go('listen');
+  });
   $('#pr-pattern').addEventListener('change', (e) => {
     const p = PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value);
     if (!p) return;
@@ -130,7 +159,8 @@ export function refreshPractice(): void {
   renderMic();
   renderLastTake();
   const busy = app.inTake || app.calibrating;
-  ['#pr-pattern', '#bpm', '#bpm-dn', '#bpm-up', '#pr-bars'].forEach((sel) => (($(sel) as HTMLInputElement).disabled = busy));
+  ['#pr-pattern', '#bpm', '#bpm-dn', '#bpm-up', '#pr-bars', '#pr-hear'].forEach((sel) => (($(sel) as HTMLInputElement).disabled = busy));
+  $$('#pr-len button').forEach((b) => ((b as HTMLButtonElement).disabled = busy));
 }
 
 function setMsg(html: string) {
@@ -365,8 +395,9 @@ function mmss(sec: number): string {
 /** One dot per position: average timing across bars (above centre = early, below = late), with the spread as a line. */
 function dotChartHtml(t: TakeRecord): string {
   const g = t.analysis.grade;
-  const cols = Array.from({ length: 8 }, (_, pos) => {
-    const rs = g.slots.filter((r) => r.slot.pos === pos);
+  const length = t.strokes.length;
+  const cols = Array.from({ length }, (_, pos) => {
+    const rs = g.slots.filter((r) => r.slot.patternPos === pos);
     if (!rs.length) return '<div class="col"></div>';
     const half = (rs[0].slot.dur / 2) * 1000;
     const tol = rs[0].tolerance * 1000;
@@ -395,8 +426,11 @@ function dotChartHtml(t: TakeRecord): string {
     return `<div class="col ${cls}" title="“${name}”: average ${mean >= 0 ? '+' : ''}${Math.round(mean)} ms${missed ? `, missed ${missed}×` : ''}">
       <span class="rng" style="top:${lo}%;height:${Math.max(2, hi - lo)}%"></span><span class="pt" style="top:${y(mean)}%"></span></div>`;
   }).join('');
-  return `<div class="dotchart" role="img" aria-label="Average timing per position">${cols}</div>
-    <div class="dot-labels">${['1', '&', '2', '&', '3', '&', '4', '&'].map((l) => `<span>${l}</span>`).join('')}</div>
+  const grid = length > SLOTS_PER_BAR ? ` style="grid-template-columns: repeat(${length}, minmax(0, 1fr))"` : '';
+  const labels = Array.from({ length }, (_, i) => positionName(i % SLOTS_PER_BAR));
+  return `<div class="dotchart${length > SLOTS_PER_BAR ? ' two-bar' : ''}" role="img" aria-label="Average timing per position"${grid}>${cols}</div>
+    <div class="dot-labels"${grid}>${labels.map((l) => `<span>${l.replace(/^\d&$/, '&')}</span>`).join('')}</div>
+    ${length > SLOTS_PER_BAR ? '<div class="dot-bars"><span>Bar 1</span><span>Bar 2</span></div>' : ''}
     <div class="small muted" style="margin-top:4px">Dot above the line = early, below = late. The line shows the spread across bars.</div>`;
 }
 
@@ -490,12 +524,14 @@ function lockNav(lock: boolean) {
 let micHold = 0;
 let lastMotion = 0;
 
+const setStrips = (bar: number, pos: number) => setPatternPosition($('#pr-strip-wrap'), bar, pos);
+
 function resetLive() {
   const bar = $('#pr-bar');
   if (bar) bar.textContent = 'Ready';
   const pr = $('#pr-progress');
   if (pr) pr.style.width = '0';
-  setStripPosition($('#pr-strip'), -1);
+  setStrips(-1, -1);
   showOverlay(null);
   setBeat(-1);
   applyFlash($('#pr-stage'), false, false);
@@ -565,13 +601,12 @@ export function updatePracticeLive(): void {
   if (!eng.ready) return;
   const ph = session.phase;
   const stage = $('#pr-stage');
-  const strip = $('#pr-strip');
   const prog = $('#pr-progress');
   if (!stage) return;
   const now = visualNow();
 
   if (ph.kind === 'calibrating') {
-    setStripPosition(strip, -1);
+    setStrips(-1, -1);
     if (ph.step === 'quiet') {
       setText('#pr-bar', 'Calibrating');
       showOverlay('…', 'Stay quiet. Measuring room noise.');
@@ -599,20 +634,20 @@ export function updatePracticeLive(): void {
       setText('#pr-bar', 'Count-in');
       showOverlay(String(4 - i), 'Start on the next 1');
       setBeat(i);
-      setStripPosition(strip, -1);
+      setStrips(-1, -1);
       applyFlash(stage, now - s.countIn[i].time < 0.09, i === 0);
     } else if (now < s.endTime) {
       showOverlay(null);
       const sl = s.slots[lastAtOrBefore(s.slots, now)];
       setText('#pr-bar', `Bar ${sl.bar + 1} of ${bars}`);
-      setStripPosition(strip, sl.pos);
+      setStrips(sl.bar, sl.pos);
       setBeat(Math.floor(sl.pos / 2));
       applyFlash(stage, sl.pos % 2 === 0 && now - sl.time < 0.09, sl.pos === 0);
       prog.style.width = `${((now - s.startTime) / (s.endTime - s.startTime)) * 100}%`;
     } else {
       setText('#pr-bar', 'Analysing…');
       showOverlay(null);
-      setStripPosition(strip, -1);
+      setStrips(-1, -1);
       setBeat(-1);
       applyFlash(stage, false, false);
       prog.style.width = '100%';
@@ -630,12 +665,12 @@ export function updatePracticeLive(): void {
     setText('#pr-bar', 'Count-in');
     showOverlay(String(4 - cur.pos), 'Preview');
     setBeat(cur.pos);
-    setStripPosition(strip, -1);
+    setStrips(-1, -1);
     applyFlash(stage, now - cur.time < 0.09, cur.pos === 0);
   } else {
     showOverlay(null);
     setText('#pr-bar', `Preview · bar ${cur.bar + 1}`);
-    setStripPosition(strip, cur.pos);
+    setStrips(cur.bar, cur.pos);
     setBeat(Math.floor(cur.pos / 2));
     applyFlash(stage, cur.pos % 2 === 0 && now - cur.time < 0.09, cur.pos === 0);
   }

@@ -19,12 +19,13 @@ export function audioNotes(g: GradeResult): Note[] {
   const strums = g.slots.filter((r) => r.slot.stroke === 'strum');
   if (!strums.length) return notes;
 
-  // Per-position tendencies (same position across bars), one note per kind.
+  // Per-position tendencies (same spot in the pattern across repeats), one note per kind.
+  const patternLength = Math.max(...g.slots.map((r) => r.slot.patternPos)) + 1;
   for (const kind of ['late', 'early', 'missed'] as const) {
     const parts: string[] = [];
     const evidence: number[] = [];
-    for (let pos = 0; pos < 8; pos++) {
-      const at = strums.filter((r) => r.slot.pos === pos);
+    for (let pos = 0; pos < patternLength; pos++) {
+      const at = strums.filter((r) => r.slot.patternPos === pos);
       const hits = at.filter((r) => r.outcome === kind);
       if (at.length < 2 || hits.length < 2 || hits.length / at.length < 0.4) continue;
       // For misses, say where the closest strums landed if they were played but too far off.
@@ -35,7 +36,7 @@ export function audioNotes(g: GradeResult): Note[] {
           : near.length >= hits.length / 2
             ? `, your closest strums were ${fmt(near.reduce((a, b) => a + b, 0) / near.length)}, too far off to count`
             : '';
-      parts.push(`"${positionName(pos)}" (${hits.length} of ${at.length} bars${avg})`);
+      parts.push(`"${positionName(pos)}" (${hits.length} of ${at.length} ${patternLength > 8 ? 'times' : 'bars'}${avg})`);
       evidence.push(...hits.map((h) => h.slot.index));
     }
     if (parts.length) notes.push({ text: `Repeatedly ${kind}: ${parts.join(', ')}.`, evidence: evidence.sort((a, b) => a - b) });
@@ -63,7 +64,7 @@ export function audioNotes(g: GradeResult): Note[] {
   const ghostHits = g.extras.filter((e) => e.kind === 'ghost-hit');
   if (ghostHits.length) {
     const byPos = new Map<number, number>();
-    for (const e of ghostHits) byPos.set(e.slot.pos, (byPos.get(e.slot.pos) ?? 0) + 1);
+    for (const e of ghostHits) byPos.set(e.slot.patternPos, (byPos.get(e.slot.patternPos) ?? 0) + 1);
     const top = [...byPos.entries()].sort((a, b) => b[1] - a[1])[0];
     const ghostsTotal = g.slots.filter((r) => r.slot.stroke === 'ghost').length;
     notes.push({

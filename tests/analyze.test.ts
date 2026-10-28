@@ -159,3 +159,28 @@ describe('end-to-end audio grading on synthetic takes', () => {
     expect(note.evidence).toEqual([5, 13, 21, 29]);
   });
 });
+
+describe('two-bar patterns', () => {
+  const twoBar = PRESETS.find((p) => p.id === 'folk-two-bar')!.strokes;
+
+  it('alternate bars: odd take bars use the first bar, even ones the second', () => {
+    const sched = buildTakeSchedule({ startTime: 0, bpm: 100, bars: 4, strokes: twoBar });
+    expect(sched.slots.filter((s) => s.pos === 0).map((s) => s.stroke)).toEqual(['strum', 'ghost', 'strum', 'ghost']);
+    expect(sched.slots.filter((s) => s.pos === 0).map((s) => s.patternPos)).toEqual([0, 8, 0, 8]);
+  });
+
+  it('grades a well-played 2-bar pattern as on time', () => {
+    const r = analyzeTake(simulate({ bpm: 100, bars: 4, strokes: twoBar }));
+    expect(r.grade.counts.missed).toBe(0);
+    expect(r.grade.score).toBeGreaterThanOrEqual(90);
+  });
+
+  it('catches playing bar 1 again where bar 2 should be, and names bar 2 in the notes', () => {
+    // The player repeats the 1-bar folk pattern: in bar 2 they hit beat 1 (a ghost there) and skip "1&".
+    const r = analyzeTake(simulate({ bpm: 100, bars: 4, strokes: twoBar, offsetsMs: (s) => (s.patternPos === 9 ? null : 0), ghostHits: [8, 24] }));
+    const bar2 = r.grade.slots.filter((x) => x.slot.patternPos === 8 || x.slot.patternPos === 9);
+    expect(bar2.filter((x) => x.slot.pos === 1).every((x) => x.outcome === 'missed')).toBe(true);
+    expect(bar2.filter((x) => x.slot.pos === 0).every((x) => x.outcome === 'ghost-hit')).toBe(true);
+    expect(r.notes.map((n) => n.text).join(' ')).toMatch(/1& of bar 2/);
+  });
+});

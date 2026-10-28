@@ -5,7 +5,7 @@ import { renderStrumming, type RenderedStrumming } from '../core/strumRender';
 import { countLabels, parseStrumText, strumToText, type ParsedStrum, type SlotsPerBar } from '../core/strumText';
 import { clamp, MAX_BPM, MIN_BPM } from '../core/timing';
 import { StrumPlayer } from '../app/strumPlayer';
-import { app, save, session, visualNow } from '../app/state';
+import { app, go, save, session, visualNow } from '../app/state';
 import { chordDiagramSvg } from './chordDiagram';
 import { $, $$, esc } from './dom';
 import { legendHtml, patternStripHtml, setStripPosition } from './patternStrip';
@@ -202,6 +202,7 @@ function renderPatternCard() {
       <button data-sub="16" aria-pressed="${c.slotsPerBar === 16}">Sixteenths</button>
     </div>
     <p class="small ink2" id="ls-read">${readBack(strum)}</p>
+    <div id="ls-practise">${practiseHtml(strum)}</div>
     <label class="field"><span class="ink2 small">Or start from a pattern</span>
       <select id="ls-preset"><option value="">Choose…</option>
         <option value="__strum">The Strumming page pattern</option>
@@ -215,9 +216,12 @@ function renderPatternCard() {
     c.pattern = (e.target as HTMLInputElement).value;
     save();
     $('#ls-read').innerHTML = readBack(parsed().strum);
+    $('#ls-practise').innerHTML = practiseHtml(parsed().strum);
+    bindPractise();
     renderStage();
     scheduleRerender();
   });
+  bindPractise();
   $$('#ls-sub button').forEach((b) =>
     b.addEventListener('click', () => {
       c.slotsPerBar = Number(b.dataset.sub) as SlotsPerBar;
@@ -237,6 +241,29 @@ function renderPatternCard() {
     renderPatternCard();
     renderStage();
     scheduleRerender();
+  });
+}
+
+/** The Strumming page grades eighth-note patterns of one or two bars. */
+function practisable(p: ParsedStrum): boolean {
+  return p.slotsPerBar === 8 && p.bars <= 2 && p.strokes > 0;
+}
+
+function practiseHtml(p: ParsedStrum): string {
+  return practisable(p)
+    ? '<button class="btn small primary" id="ls-practise-btn">Practise this on the Strumming page →</button>'
+    : `<p class="small muted">${p.slotsPerBar === 16 ? 'Sixteenth-note patterns' : 'Patterns longer than 2 bars'} can be heard here but not graded yet.</p>`;
+}
+
+function bindPractise() {
+  $('#ls-practise-btn')?.addEventListener('click', () => {
+    const p = parsed().strum;
+    if (!practisable(p)) return;
+    stopListen();
+    app.settings.strokes = p.slots.map((m) => (m ? 'strum' : 'ghost'));
+    app.settings.bpm = cfg().bpm;
+    save();
+    go('practice');
   });
 }
 
