@@ -527,3 +527,43 @@ table.formula td { padding: 3px 12px 3px 0; }
 .ls-upnext .k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
 .ls-turn { min-height: 1.6em; font-weight: 700; color: var(--ink-2); }
 .ls-turn.you { color: var(--accent); }
+
+/* ── Phones (375 px and up) ─────────────────────────── */
+/* Grid columns may shrink below their widest child; wide content wraps or scrolls inside its card. */
+.practice-main, .practice-side, .chords-main, .chords-side, .practice-bottom { min-width: 0; }
+.settings-grid { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
+.strip { min-width: 0; }
+@media (max-width: 640px) {
+  /* Nav: icons only (labels stay for screen readers and as tooltips), spread across the top bar. */
+  .side-inner { overflow-x: visible; padding: 8px 10px; }
+  .side nav { flex: 1; justify-content: space-between; gap: 2px; }
+  .brand { font-size: 0; padding: 0 6px 0 2px; }
+  .nav-btn { padding: 9px; justify-content: center; position: relative; }
+  .nav-btn > span:not(.count-badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .nav-btn svg { width: 22px; height: 22px; }
+  .nav-btn .count-badge { position: absolute; top: 0; right: -2px; margin: 0; padding: 0 5px; font-size: 0.65rem; }
+  /* Control bar: every group wraps; the vertical dividers only make sense on one line. */
+  .controlbar { gap: 10px 14px; padding: 12px 14px; }
+  .controlbar .ctl { flex-wrap: wrap; max-width: 100%; }
+  .controlbar .vsep, .actions .vsep { display: none; }
+  .controlbar select { max-width: 100%; }
+  #pr-pattern { max-width: 230px; }
+  .seg { max-width: 100%; }
+  .seg button { padding: 7px 11px; }
+  .card { padding: 16px 14px; }
+  .page-title { font-size: 1.8rem; }
+  /* Stage: the bar label and beat dots share a line; the progress bar takes what's left. */
+  .stage-head { gap: 12px; }
+  .stage-head .bar-label { min-width: 0; font-size: 1rem; white-space: normal; }
+  /* Small two-bar previews: one row per bar instead of 16 squeezed cells. */
+  .strip.mini.two-bar { grid-template-columns: repeat(8, minmax(0, 1fr)) !important; }
+  .strip.mini.two-bar .cell:nth-child(9) { border-left: 0; }
+  .strip.mini.two-bar .cell:nth-child(n + 9) { border-top: 2px solid var(--line-2); }
+  .dotchart.two-bar ~ .dot-labels { font-size: 0.6rem; }
+  .ls-controls { gap: 12px; }
+  .ls-vol input { width: 100px; }
+  .actions .btn.big { flex: 1 1 140px; }
+  .strip.md .cell .arrow { width: 80%; }
+}
+.actions .ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.actions .lbl { color: var(--ink-2); font-size: 0.92rem; }
