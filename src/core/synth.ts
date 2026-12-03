@@ -62,7 +62,7 @@ export function synthStrum(
       for (let k = 0; k < out.length; k++) out[k] = y = (1 - a) * out[k] + a * y;
     }
   }
-  // Normalise peak to 0.5
+  // Normalize peak to 0.5
   let peak = 0;
   for (let k = 0; k < out.length; k++) peak = Math.max(peak, Math.abs(out[k]));
   const g = 0.5 / (peak || 1);

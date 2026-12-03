@@ -98,7 +98,7 @@ const FINGER_WORD: Record<number, string> = { 1: 'index', 2: 'middle', 3: 'ring'
 
 export interface FingerObservation {
   finger: number;
-  /** Median position over the frames analysed (continuous). */
+  /** Median position over the frames analyzed (continuous). */
   fret: number;
   string: number;
   frames: number;

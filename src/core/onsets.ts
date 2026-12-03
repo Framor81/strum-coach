@@ -44,7 +44,7 @@ export interface OnsetOptions {
 }
 
 export interface Onset {
-  /** Seconds from the start of the analysed buffer. */
+  /** Seconds from the start of the analyzed buffer. */
   time: number;
   /** Peak spectral flux (mean dB rise per band). */
   strength: number;
@@ -288,7 +288,7 @@ export function detectOnsets(samples: Float32Array, opts: OnsetOptions): OnsetAn
 
   const hopSeconds = hopS;
   // Frame n spans [n*hop, n*hop+frameSize); flux rises as the attack reaches the frame
-  // centre. Empirical bias (synthetic strums, tests/onsets.test.ts) is folded in here.
+  // center. Empirical bias (synthetic strums, tests/onsets.test.ts) is folded in here.
   const fluxOffset = frameSize / 2 / sr - 0.002;
 
   // Local median threshold (±60 ms window).

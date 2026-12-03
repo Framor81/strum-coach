@@ -10,7 +10,7 @@ const RATE_HZ = 12;
 const KEEP_S = 4;
 
 export interface HandFrame {
-  /** performance.now() when the frame was analysed. */
+  /** performance.now() when the frame was analyzed. */
   at: number;
   /** One entry per detected hand: 21 landmarks in normalized, un-mirrored image coordinates, plus which hand. */
   hands: HandObs[];
@@ -81,7 +81,7 @@ export class HandTracker {
     while (this.frames.length && this.frames[0].at < at - KEEP_S * 1000) this.frames.shift();
   }
 
-  /** Frames analysed between two performance.now() times. */
+  /** Frames analyzed between two performance.now() times. */
   between(from: number, to: number): HandFrame[] {
     return this.frames.filter((f) => f.at >= from && f.at <= to);
   }

@@ -39,7 +39,7 @@ export function renderSettings(root: HTMLElement): void {
     <section class="card">
       <div class="card-head"><h2>Display</h2></div>
       ${row(
-        'Arrow colours',
+        'Arrow colors',
         'Downstroke / upstroke.',
         `<div class="seg" id="st-palette">
           <button data-pal="green-red" aria-pressed="${s.arrowPalette === 'green-red'}">Green / Red</button>
@@ -207,7 +207,7 @@ export async function renderInputCard(): Promise<void> {
       ? `<span class="input-badge">Using <b>${esc(inUse.label)}</b>${inUse.direct ? '<span class="tag">DIRECT · USB</span>' : ''}</span>${
           inUse.why === 'chosen-missing' ? '<div class="note warn small">The input you chose isn’t connected, so the default mic is being used.</div>' : ''
         }`
-      : '<span class="muted">Not connected yet. The input opens when you start practising.</span>';
+      : '<span class="muted">Not connected yet. The input opens when you start practicing.</span>';
   el.innerHTML = `
     <div class="card-head"><h2>Audio input</h2></div>
     <div class="setting"><div><div>Listen to</div><div class="desc">Auto switches to a guitar plugged in over USB (e.g. Enya Nova Go) when it's detected, and back to the mic when it's unplugged.</div></div>

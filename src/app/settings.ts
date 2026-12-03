@@ -22,7 +22,7 @@ export interface Settings {
   mirror: boolean;
   /** Extra audio output delay the browser doesn't report (ms), from the sync check. */
   outputDelayMs: number;
-  /** Arrow colours: down/up. */
+  /** Arrow colors: down/up. */
   arrowPalette: 'green-red' | 'amber-blue';
   chords: ChordSettings;
   /** Accents and slaps for `strokes` (same length; null = a plain stroke). */
@@ -80,7 +80,7 @@ export interface ChordSettings {
   frettingHand: 'left' | 'right';
   /** 'single' = one chord at a time; 'progression' = play a sequence of chords in order, looping. */
   mode: 'single' | 'progression';
-  /** The progression being practised (chord ids, repeats allowed). */
+  /** The progression being practiced (chord ids, repeats allowed). */
   progression: string[];
   /** Named progressions you saved. */
   savedProgressions: { name: string; ids: string[] }[];

@@ -4,7 +4,7 @@ What the research says about each part of the system, what's already done, and w
 
 ## What real data has shown so far
 
-Two real takes (115 BPM, folk pattern, medium click, speakers), re-analysed with the current detector:
+Two real takes (115 BPM, folk pattern, medium click, speakers), re-analyzed with the current detector:
 
 - **Latency really varies between takes.** It was 63 ms in one take and 94 ms in another a minute later (12 clicks per take agreeing within ~3 ms), while the browser's estimate said 72 ms both times. Measuring it on every take from the count-in clicks is essential. That's now done.
 - **Take 2:** the score went from 58 (old detector) to **90**: 41/48 on time, 3 missed, 2 too faint.
@@ -77,9 +77,9 @@ Two real takes (115 BPM, folk pattern, medium click, speakers), re-analysed with
 ## Learning tools
 
 ### 5. Chord changes drill: high
-- **Done (progression mode):** times every change from one recognised strum to the next, ranks the slowest transitions, and counts clean loops. Changes-per-minute history across days is still to do.
+- **Done (progression mode):** times every change from one recognized strum to the next, ranks the slowest transitions, and counts clean loops. Changes-per-minute history across days is still to do.
 - **The drill:** "One Minute Changes" means counting clean changes between two chords in 60 s, with a target of ~60. It's a widely used teaching method, but there are no controlled studies ([JustinGuitar](https://justinguitar.com/guitar-lessons/one-minute-changes-exercise-b1-110)).
-- **The plan:** the chord listener already hears each strum, so the app can count *recognised* changes per minute per pair and chart them over days.
+- **The plan:** the chord listener already hears each strum, so the app can count *recognized* changes per minute per pair and chart them over days.
 - **Forum advice to fold in:** short, spaced sessions, a light touch, and stop if it hurts.
 
 ### 6. Spaced and interleaved practice
@@ -100,7 +100,7 @@ Two real takes (115 BPM, folk pattern, medium click, speakers), re-analysed with
 ### 8. Feedback design
 - **Done:** feedback after the take (summary), not during.
 - **Evidence:** the guidance hypothesis says too much concurrent feedback can create dependence and hurt retention. Newer work, including sonified feedback, finds frequent or concurrent feedback can help, depending on the task ([Fujii et al. 2016](https://pmc.ncbi.nlm.nih.gov/articles/PMC4893479); [Dyer et al. 2017](https://mijn.bsl.nl/transposing-musical-skill-sonification-of-movement-as-concurrent/10207924)). It's unresolved.
-- **Next:** a "fade the guide" option for strumming. Hide the arrows after N clean bars, like "hide fingering" for chords, so players practise from memory and the app still grades.
+- **Next:** a "fade the guide" option for strumming. Hide the arrows after N clean bars, like "hide fingering" for chords, so players practice from memory and the app still grades.
 
 ### 9. Progress over time: medium
 - **Today:** takes and session stats are lost on refresh.

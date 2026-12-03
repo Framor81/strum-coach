@@ -194,7 +194,7 @@ export function renderSessions(root: HTMLElement) {
             ? `<video id="rv-video" src="${t.video.url}" playsinline controls preload="auto"></video>`
             : `<div class="audio-only">Audio-only take. Replay plays the recorded microphone audio.${app.settings.camera ? '' : ' Turn the camera on in Settings to record video evidence.'}</div>`
         }
-        <div id="rv-caption" class="small ink2">Select a flagged event to replay the moment around it. Solid lines are expected strums (shaded = on-time window), dashed lines are ghost strokes, and coloured markers are detected attacks${t.motion ? '. The purple trace is the estimated vertical position of movement in the strumming zone' : ''}.</div>
+        <div id="rv-caption" class="small ink2">Select a flagged event to replay the moment around it. Solid lines are expected strums (shaded = on-time window), dashed lines are ghost strokes, and colored markers are detected attacks${t.motion ? '. The purple trace is the estimated vertical position of movement in the strumming zone' : ''}.</div>
         <canvas id="rv-canvas" aria-label="Timeline of expected strokes and detected attacks"></canvas>
         <div class="row">
           <button class="btn" id="rv-seg">▶ Replay segment</button>
@@ -230,7 +230,7 @@ export function renderSessions(root: HTMLElement) {
       <details>
         <summary>How the score works</summary>
         <div class="stack small">
-          <p><b>Detection:</b> the microphone audio is analysed after the take. Strum attacks are sudden broadband rises in the spectrum. Metronome click tones are excluded by frequency, and background noise is measured and ignored.</p>
+          <p><b>Detection:</b> the microphone audio is analyzed after the take. Strum attacks are sudden broadband rises in the spectrum. Metronome click tones are excluded by frequency, and background noise is measured and ignored.</p>
           <p><b>Matching:</b> each detected attack belongs to the nearest eighth-note position (within half an eighth note, ±${Math.round(slotDuration(t.bpm) * 500)} ms at ${t.bpm} BPM). Each expected strum takes at most one attack, the closest one. Extra attacks at a strum position are “double” hits, and any attack at a ghost position is an “extra on a ghost”. Ghost positions never count as missed.</p>
           <p><b>On-time window:</b> ±${tol} ms at ${t.bpm} BPM (20% of an eighth note, kept within 30–70 ms, so it scales with tempo). Outside it but within the position's half-window: early or late.</p>
           <p><b>Latency:</b> expected times are shifted by ${latMs} ms, ${
@@ -270,7 +270,7 @@ export function renderSessions(root: HTMLElement) {
       <div class="row">
         <button class="btn primary" id="again">← Back to practice</button>
         <button class="btn" id="dl-audio">Download audio (.wav)</button>
-        <button class="btn" id="dl-debug" title="Audio plus everything the app measured and decided, so a misgraded take can be analysed">Save for debugging (.wav + .json)</button>
+        <button class="btn" id="dl-debug" title="Audio plus everything the app measured and decided, so a misgraded take can be analyzed">Save for debugging (.wav + .json)</button>
         ${t.video ? '<button class="btn" id="dl-video">Download video (.webm)</button>' : ''}
         <button class="btn danger" id="del">Delete take</button>
       </div>

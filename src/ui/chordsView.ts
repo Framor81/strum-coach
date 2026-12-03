@@ -796,7 +796,7 @@ function renderHarness() {
   if (!el) return;
   el.innerHTML = `<div class="card-head"><h2>Test harness</h2></div>
     <div class="row"><button class="btn small" id="vh-right">Virtual strum: shown chord</button><button class="btn small" id="vh-wrong">Virtual strum: a different chord</button></div>
-    <p class="small muted">Synthesised strums go through the real listener and model.</p>`;
+    <p class="small muted">Synthesized strums go through the real listener and model.</p>`;
   const strum = (ch: ChordShape) => session.rig?.strumNotes(chordMidi(ch));
   $('#vh-right').addEventListener('click', () => cs.current && strum(cs.current));
   $('#vh-wrong').addEventListener('click', () => {

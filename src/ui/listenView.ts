@@ -264,7 +264,7 @@ function renderPatternCard() {
       <button data-sub="16" aria-pressed="${c.slotsPerBar === 16}">Sixteenths</button>
     </div>
     <p class="small ink2" id="ls-read">${readBack(strum)}</p>
-    <div id="ls-practise">${practiseHtml(strum)}</div>
+    <div id="ls-practice">${practiceHtml(strum)}</div>
     <label class="field"><span class="ink2 small">Or start from a pattern</span>
       <select id="ls-preset"><option value="">Choose…</option>
         <option value="__strum">The Strumming page pattern</option>
@@ -315,12 +315,12 @@ function renderPatternCard() {
     upNext = null;
     save();
     $('#ls-read').innerHTML = readBack(parsed().strum);
-    $('#ls-practise').innerHTML = practiseHtml(parsed().strum);
-    bindPractise();
+    $('#ls-practice').innerHTML = practiceHtml(parsed().strum);
+    bindPractice();
     renderStage();
     scheduleRerender();
   });
-  bindPractise();
+  bindPractice();
   $$('#ls-sub button').forEach((b) =>
     b.addEventListener('click', () => {
       c.slotsPerBar = Number(b.dataset.sub) as SlotsPerBar;
@@ -350,20 +350,20 @@ function renderPatternCard() {
 }
 
 /** The Strumming page grades eighth-note patterns of one or two bars. */
-function practisable(p: ParsedStrum): boolean {
+function practicable(p: ParsedStrum): boolean {
   return p.slotsPerBar === 8 && p.bars <= 2 && p.strokes > 0;
 }
 
-function practiseHtml(p: ParsedStrum): string {
-  return practisable(p)
-    ? '<button class="btn small primary" id="ls-practise-btn">Practise this on the Strumming page →</button>'
+function practiceHtml(p: ParsedStrum): string {
+  return practicable(p)
+    ? '<button class="btn small primary" id="ls-practice-btn">Practice this on the Strumming page →</button>'
     : `<p class="small muted">${p.slotsPerBar === 16 ? 'Sixteenth-note patterns' : 'Patterns longer than 2 bars'} can be heard here but not graded yet.</p>`;
 }
 
-function bindPractise() {
-  $('#ls-practise-btn')?.addEventListener('click', () => {
+function bindPractice() {
+  $('#ls-practice-btn')?.addEventListener('click', () => {
     const p = parsed().strum;
-    if (!practisable(p)) return;
+    if (!practicable(p)) return;
     stopListen();
     app.settings.strokes = p.slots.map((m) => (m ? 'strum' : 'ghost'));
     app.settings.strokeMarks = marksOf(p);

@@ -1,4 +1,4 @@
-// Random strum patterns at three difficulties, for "give me something new to practise".
+// Random strum patterns at three difficulties, for "give me something new to practice".
 //
 // A pattern is built one beat at a time. Each beat is a down position then an up position:
 //   "D-" down only · "DU" down-up · "-U" skipped down, up (syncopation) · "--" a silent beat

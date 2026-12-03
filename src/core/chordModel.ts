@@ -70,13 +70,13 @@ function noteTemplate(midi: number, cents: number, sp: Spectrum): Float32Array {
   for (let h = 1; h <= MAX_H; h++) {
     const fh = h * f0 * Math.sqrt(1 + STRETCH * h * h);
     if (fh > F_HI) break;
-    const centre = fh / sp.binHz - sp.k0;
+    const center = fh / sp.binHz - sp.k0;
     // Window main lobe (~0.9 bin) plus a little pitch tolerance that grows with frequency.
     const sigma = Math.hypot(0.9, (fh * 0.004) / sp.binHz);
     const amp = Math.pow(1 / h, MODEL.compress);
-    const lo = Math.max(0, Math.floor(centre - 3 * sigma));
-    const hi = Math.min(t.length - 1, Math.ceil(centre + 3 * sigma));
-    for (let i = lo; i <= hi; i++) t[i] += amp * Math.exp(-0.5 * ((i - centre) / sigma) ** 2);
+    const lo = Math.max(0, Math.floor(center - 3 * sigma));
+    const hi = Math.min(t.length - 1, Math.ceil(center + 3 * sigma));
+    for (let i = lo; i <= hi; i++) t[i] += amp * Math.exp(-0.5 * ((i - center) / sigma) ** 2);
   }
   return t;
 }
@@ -224,7 +224,7 @@ export function relatedChords(a: ChordShape, b: ChordShape): boolean {
 export const JUDGE_RULES = {
   /** Tie allowance between related chords (see relatedChords). */
   relatedTie: 0.04,
-  /** Minimum explained fraction for any chord to count as recognised. */
+  /** Minimum explained fraction for any chord to count as recognized. */
   minScore: 0.35,
   /** The expected chord counts as correct if it is within this of the best score. */
   tie: 0.005,

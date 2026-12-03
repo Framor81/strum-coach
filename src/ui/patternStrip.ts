@@ -10,7 +10,7 @@ const arrowSvg = (ghost: boolean) =>
 
 /**
  * The 8-position pattern strip (1 & 2 & 3 & 4 &). Down strokes and up strokes use the two
- * palette colours (see --down/--up); ghost strokes are dashed outlines labelled "Ghost".
+ * palette colors (see --down/--up); ghost strokes are dashed outlines labelled "Ghost".
  * Editable strips toggle a position between strum and ghost on click.
  */
 export function patternStripHtml(

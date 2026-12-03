@@ -565,7 +565,7 @@ function mmss(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 }
 
-/** One dot per position: average timing across bars (above centre = early, below = late), with the spread as a line. */
+/** One dot per position: average timing across bars (above center = early, below = late), with the spread as a line. */
 function dotChartHtml(t: TakeRecord): string {
   const g = t.analysis.grade;
   const length = t.strokes.length;

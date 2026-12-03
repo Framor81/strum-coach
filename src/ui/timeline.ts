@@ -28,7 +28,7 @@ function css(name: string): string {
 
 /**
  * Draw a window of the take: waveform, expected strokes (solid = strum, dashed = ghost) with the
- * on-time window, detected attacks coloured by outcome, optional camera motion trace, a highlight
+ * on-time window, detected attacks colored by outcome, optional camera motion trace, a highlight
  * around the selected event and a playhead. All x positions are take-timeline seconds.
  */
 export function drawTimeline(canvas: HTMLCanvasElement, d: TimelineData, view: { t0: number; t1: number; selected: number | null; playhead: number | null }): void {

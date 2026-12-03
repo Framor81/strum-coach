@@ -6,7 +6,7 @@ const fingerMark = (f: number) => (f === 5 ? 'T' : String(f));
 /**
  * Standard chord chart: strings run vertically (low E on the left), frets horizontally, nut at top.
  * ○ above a string = play it open, ✕ = don't play it. Dots show where fingers go, numbered and
- * coloured per finger (see --f1…--f4). A barre is one bar across the strings it presses.
+ * colored per finger (see --f1…--f4). A barre is one bar across the strings it presses.
  */
 export function chordDiagramSvg(ch: ChordShape, opts: { size?: 'lg' | 'sm'; showNames?: boolean } = {}): string {
   const showNames = opts.showNames ?? opts.size !== 'sm';

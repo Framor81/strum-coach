@@ -2,7 +2,7 @@ import { positionName } from './patterns';
 import type { Slot } from './timing';
 import type { Note } from './notes';
 
-/** One analysed camera frame, on the take timeline (same clock as the audio). */
+/** One analyzed camera frame, on the take timeline (same clock as the audio). */
 export interface MotionSample {
   t: number;
   /** Fraction of pixels in the strumming zone that changed since the previous frame (0–1). */
@@ -114,7 +114,7 @@ export function analyzeMotion(samples: MotionSample[], slots: Slot[], latency: n
     return { index: slot.index, energy, velocity };
   });
 
-  if (!inWin.length) uncertain.push('No camera frames were analysed during the take.');
+  if (!inWin.length) uncertain.push('No camera frames were analyzed during the take.');
   if (inWin.length && fps * dur < 2) uncertain.push(`Camera frame rate (${fps.toFixed(0)} fps) is too low for this tempo.`);
   if (inWin.length && brightness < R.minBrightness) uncertain.push('The strumming zone is too dark.');
   if (inWin.length && coverage < R.minCoverage) uncertain.push(`Movement was visible in the strumming zone in only ${Math.round(coverage * 100)}% of frames. Move the zone over your strumming hand.`);

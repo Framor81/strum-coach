@@ -1,6 +1,6 @@
 # Strum Coach
 
-A browser app I built to practise guitar: it listens through the mic, grades your strumming against the beat, and tells you whether you played the right chord.
+A browser app I built to practice guitar: it listens through the mic, grades your strumming against the beat, and tells you whether you played the right chord.
 
 ![Strumming practice: the arrow strip, timing chart and score](docs/images/strumming.png)
 

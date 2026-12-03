@@ -151,7 +151,7 @@ export class VirtualRig {
     this.strumTimes = [];
   }
 
-  /** Virtual camera: a hand-coloured block swinging down on numbers, up on "&", flashing on strums. */
+  /** Virtual camera: a hand-colored block swinging down on numbers, up on "&", flashing on strums. */
   private draw = () => {
     const c = this.canvas.getContext('2d')!;
     const t = this.engine.audibleNow();

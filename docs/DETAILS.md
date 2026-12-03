@@ -33,7 +33,7 @@ Five pages in the left sidebar:
   - **Start take** asks for the mic (and optional camera), runs a ~10 s calibration the first time, then gives a giant 4 → 1 count-in and records. **Preview** plays the guide without recording, with live tempo changes.
   - The Camera and Microphone cards show framing ("Hand visible") and the input level. After a take, **Last take** shows the score, timing, missed and extra counts, a per-position timing chart, top feedback and an evidence thumbnail.
 - **Chords:** chord practice.
-  - **Diagrams:** each chord is drawn as a standard chart, with ○ for an open string, ✕ for "don't play", and dots where fingers go, numbered and coloured per finger (index blue, middle green, ring amber, pinky purple). Barres are drawn as bars.
+  - **Diagrams:** each chord is drawn as a standard chart, with ○ for an open string, ✕ for "don't play", and dots where fingers go, numbered and colored per finger (index blue, middle green, ring amber, pinky purple). Barres are drawn as bars.
   - **Rotation:** pick exactly which chords appear, or let it choose **N random chords**. The library has 58 chords: open and barre majors and minors, 7ths, maj7s, m7s, 6ths, sus/add, power chords, and slash chords (thumb-over shapes such as D/F# show a **T** marker). Order is shuffle, in order, or **Focus weak**, which shows chords you miss more often more often, using your all-time results kept in this browser.
   - **Saved sets:** save the current selection under a name. "My list" (A, Amaj7/AM7, Dmaj7, D7, Em) is included; add your own, e.g. a set per song.
   - **The loop:** a chord appears → it waits as long as you like for a strum → about 0.8 s later you get ✓ correct, ✗ "sounded more like Dmaj7", or ? "not sure, strum again". It also shows which chord notes it heard or missed, and which string didn't seem to ring. Auto-advance after a correct chord is optional.
@@ -49,11 +49,11 @@ Five pages in the left sidebar:
   - **Medium:** downs and ups only, usually two bars, with syncopation (skipped downbeats); bar 2 varies bar 1. "D D U U DU U DU U DU" is in this pool.
   - **Hard:** two bars that don't just repeat, more syncopation, **accents** (">": hit harder, usually on an "&"), and in about 60% of patterns **slaps** ("X": chop the strings with the strumming hand) on 2 and 4.
   - For timing and grading, accents and slaps count as ordinary strums. Listen plays them too: type `X` for a slap and `>` before a letter for an accent, e.g. `D XU >U DU`.
-- **Guitar while you practise (Strumming):** **Guitar: Off / Play along / Example first** plays the Listen guitar in time with the guide (in plain practice or Preview, never while recording). It uses the chords and sound set on Listen, moving to the next chord each time the pattern comes round. **Play along** strums every stroke with you. **Example first** plays each new pattern for 2 bars ("🎧 Listen"), then goes quiet ("Your turn") so you play it from memory until the next random pattern takes over. Pattern switches are decided on the audio scheduling clock, so the guitar plays the new pattern from its first stroke.
+- **Guitar while you practice (Strumming):** **Guitar: Off / Play along / Example first** plays the Listen guitar in time with the guide (in plain practice or Preview, never while recording). It uses the chords and sound set on Listen, moving to the next chord each time the pattern comes round. **Play along** strums every stroke with you. **Example first** plays each new pattern for 2 bars ("🎧 Listen"), then goes quiet ("Your turn") so you play it from memory until the next random pattern takes over. Pattern switches are decided on the audio scheduling clock, so the guitar plays the new pattern from its first stroke.
 - **Random on Listen:** the same Easy / Medium / Hard generator with 🎲 and Up next. The next pattern takes over after 1, 2 or 4 loops, exactly on the loop boundary. **Hear it, then your turn** mutes the guitar on every other loop (the click keeps going), and the switch to the next pattern comes after your turn.
-- **Patterns:** strum pattern presets plus an editor (click a position to toggle strum/ghost), with explanations and preview. Patterns can be **1 or 2 bars** long (Length: 1 bar / 2 bars, on this page and on Strumming). A 2-bar pattern alternates: take bars 1, 3, 5… use its first bar and 2, 4, 6… its second, with both strips shown and the active one highlighted. Grading is per slot as before; the per-position chart and the "repeatedly late on…" notes cover all 16 positions ("1& of bar 2"). Two 2-bar presets are included, one of them the "D D U U DU U DU U DU" pattern. **Hear it on guitar →** opens the pattern on Listen, and Listen's **Practise this** sends any eighth-note pattern of up to 2 bars back to Strumming.
+- **Patterns:** strum pattern presets plus an editor (click a position to toggle strum/ghost), with explanations and preview. Patterns can be **1 or 2 bars** long (Length: 1 bar / 2 bars, on this page and on Strumming). A 2-bar pattern alternates: take bars 1, 3, 5… use its first bar and 2, 4, 6… its second, with both strips shown and the active one highlighted. Grading is per slot as before; the per-position chart and the "repeatedly late on…" notes cover all 16 positions ("1& of bar 2"). Two 2-bar presets are included, one of them the "D D U U DU U DU U DU" pattern. **Hear it on guitar →** opens the pattern on Listen, and Listen's **Practice this** sends any eighth-note pattern of up to 2 bars back to Strumming.
 - **USB guitar input (optional):** guitars that send audio over USB-C (e.g. Enya Nova Go Sonic / Nova Go with the pickup) are detected automatically. In *Settings → Audio input* the default "Auto" switches to the guitar the moment it's plugged in (outside a take) and back to the mic when it's unplugged; a toast says which input is in use, and the Strumming page shows a **DIRECT · USB** badge. You can also pick any input by hand, which turns off auto-switching. A direct signal has no room noise or metronome bleed, so detection is cleaner. The trade-off is that latency can't be measured from the click and falls back to the browser's estimate (use the sync check or timing offset if hits are consistently early or late). Turn the guitar's onboard reverb/chorus off: effects smear attacks. USB inputs with generic names ("USB Audio Device") aren't switched to automatically; the app asks "Is it your guitar?" instead.
-- **Settings:** audio input, metronome sound, pitch, volume and "&" click; visual flash; arrow colours; camera and mirror; calibration; latency adjustment; and a **beep/flash sync check** for output delay the browser doesn't report (e.g. Bluetooth headphones).
+- **Settings:** audio input, metronome sound, pitch, volume and "&" click; visual flash; arrow colors; camera and mirror; calibration; latency adjustment; and a **beep/flash sync check** for output delay the browser doesn't report (e.g. Bluetooth headphones).
 
 **Persistence:** takes and chord-session stats live only in the tab's memory and are gone after a refresh. Settings, chosen chords and saved chord sets are kept in `localStorage`.
 
@@ -77,7 +77,7 @@ The project started empty, so it uses the lightest setup that keeps the signal p
 
 ### Chord recognition model
 
-When a strum is heard, the model analyses the ringing chord 80–750 ms after the attack:
+When a strum is heard, the model analyzes the ringing chord 80–750 ms after the attack:
 
 1. **Spectrum:** average magnitude spectrum (16k-point FFT, ≈3 Hz resolution, 70 Hz–4.5 kHz), square-root compressed, broadband floor removed.
 2. **Prediction per chord:** each sounding string of the chord's fingering predicts a comb of harmonic peaks at its exact (slightly stretched) frequencies.
@@ -140,7 +140,7 @@ The 4 taps define a homography between the camera image and a flat fretboard pla
 
 **Chords:**
 - Every chord shape sounds exactly its intended notes, and every fretted string has a finger.
-- All 31 chords are recognised clean, and on an out-of-tune (−35 cents), noisy guitar.
+- All 31 chords are recognized clean, and on an out-of-tune (−35 cents), noisy guitar.
 - Within your list (A, Amaj7, Dmaj7, D7, Em), every wrong chord is judged **wrong**, never accepted.
 - Room noise gives "unsure"; a muted B string is noticed and named.
 - **Listener:** waits for the strum, hears a **re-strum while the previous chord still rings** (including a softer one), and ignores a ringing tail when nothing new is strummed.
@@ -160,7 +160,7 @@ See [`docs/RESEARCH.md`](RESEARCH.md) for findings from real recordings, the lit
 ## Limitations (honest list)
 
 - **Tuned on synthetic audio.** Real guitars, rooms and mics vary. Both the strum detector and the chord model were validated on synthesized strings, not recordings of your guitar. Expect occasional "not sure" results, and tell me what you see.
-- **Chord recognition limits:** some shapes are nearly indistinguishable by sound alone (G / G7 / Gmaj7, C / Cadd9). Strings whose note is an overtone of another string (e.g. the high e in A) can't be confirmed silent. Very out-of-tune guitars (> 45 cents) won't match. The app recognises the chords in its library only.
+- **Chord recognition limits:** some shapes are nearly indistinguishable by sound alone (G / G7 / Gmaj7, C / Cadd9). Strings whose note is an overtone of another string (e.g. the high e in A) can't be confirmed silent. Very out-of-tune guitars (> 45 cents) won't match. The app recognizes the chords in its library only.
 - **Camera finger check** depends on the fretboard setup and a clear view of the fretting hand. Fingers hide each other, and a moved camera needs a new setup. It's only verified on synthetic landmark data and a live model load, not yet on a real hand.
 - **Song chord sets** aren't built in. Make a set for each song you're learning in the chord picker.
 - **Rhythm grading doesn't check chords,** and audio can't tell down from up strokes.

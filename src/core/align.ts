@@ -1,7 +1,7 @@
 /**
  * Align two recordings of the same microphone signal (our raw PCM capture and the audio track
  * of the camera recording) by cross-correlating 1 kHz amplitude envelopes.
- * Returns the time in `ref` at which `other` starts, plus the normalised correlation (0–1).
+ * Returns the time in `ref` at which `other` starts, plus the normalized correlation (0–1).
  */
 export function alignRecordings(
   ref: Float32Array,

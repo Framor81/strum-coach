@@ -4,7 +4,7 @@ import { analyzeChord, judgeChord } from '../src/core/chordModel';
 import { renderTake, synthChord } from '../src/core/synth';
 
 const SR = 48000;
-/** The ringing part of a synthesized strum, as the app analyses it (80–750 ms after the attack). */
+/** The ringing part of a synthesized strum, as the app analyzes it (80–750 ms after the attack). */
 function strum(ch: ChordShape, opts: { seed?: number; detuneCents?: number; jitterCents?: number; noise?: number; levels?: number[] } = {}) {
   const x = synthChord(SR, chordMidi(ch), { seconds: 1.2, ...opts });
   const n = renderTake({ sampleRate: SR, seconds: 1.2, strums: [], noiseLevel: opts.noise ?? 0.002, seed: opts.seed ?? 1 });
@@ -21,15 +21,15 @@ describe('chord recognition model', () => {
     expect(verdicts.filter((r) => r.v === 'correct').length / verdicts.length).toBeGreaterThanOrEqual(0.9);
   };
 
-  // These two fit every chord in the library (58 analyses each), which takes several seconds on a
+  // These two fit every chord in the library (58 analyzes each), which takes several seconds on a
   // laptop, so they get more time than Vitest's 5 s default.
   const SLOW_MS = 30_000;
 
-  it('recognises the chords in the library (clean)', () => {
+  it('recognizes the chords in the library (clean)', () => {
     check(CHORDS.map((ch, i) => ({ id: ch.id, power: ch.group === 'Power', v: judgeChord(analyzeChord(strum(ch, { seed: 17 + i }), SR), ch).verdict })));
   }, SLOW_MS);
 
-  it('still recognises chords on an out-of-tune guitar with noise', () => {
+  it('still recognizes chords on an out-of-tune guitar with noise', () => {
     check(CHORDS.map((ch, i) => ({ id: ch.id, power: ch.group === 'Power', v: judgeChord(analyzeChord(strum(ch, { seed: 40 + i, detuneCents: -35, jitterCents: 6, noise: 0.01 }), SR), ch).verdict })));
   }, SLOW_MS);
 
