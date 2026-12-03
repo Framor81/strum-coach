@@ -21,13 +21,17 @@ describe('chord recognition model', () => {
     expect(verdicts.filter((r) => r.v === 'correct').length / verdicts.length).toBeGreaterThanOrEqual(0.9);
   };
 
+  // These two fit every chord in the library (58 analyses each), which takes several seconds on a
+  // laptop, so they get more time than Vitest's 5 s default.
+  const SLOW_MS = 30_000;
+
   it('recognises the chords in the library (clean)', () => {
     check(CHORDS.map((ch, i) => ({ id: ch.id, power: ch.group === 'Power', v: judgeChord(analyzeChord(strum(ch, { seed: 17 + i }), SR), ch).verdict })));
-  });
+  }, SLOW_MS);
 
   it('still recognises chords on an out-of-tune guitar with noise', () => {
     check(CHORDS.map((ch, i) => ({ id: ch.id, power: ch.group === 'Power', v: judgeChord(analyzeChord(strum(ch, { seed: 40 + i, detuneCents: -35, jitterCents: 6, noise: 0.01 }), SR), ch).verdict })));
-  });
+  }, SLOW_MS);
 
   it('treats chords with the same notes as related, not wrong', () => {
     const a = analyzeChord(strum(CHORD_BY_ID.get('D6')!, { seed: 8 }), SR);
